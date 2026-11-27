@@ -1081,6 +1081,16 @@ def patch_launcher_swift(engine_dir: Path) -> None:
                 s_close = find_matching_brace(inner, s_open)
                 if s_close == -1:
                     continue
+                # Nuốt luôn các trailing closure header: { ... } / footer: { ... } của Section trước khi gắn modifier
+                while True:
+                    m_trail = re.match(r"\s*(?:header|footer)\s*:\s*\{", inner[s_close + 1 :])
+                    if not m_trail:
+                        break
+                    t_open = s_close + 1 + m_trail.end() - 1
+                    t_close = find_matching_brace(inner, t_open)
+                    if t_close == -1:
+                        break
+                    s_close = t_close
                 out_inner.append(inner[pos : s_close + 1])
                 out_inner.append("\n            .listRowBackground(MiaoGlassRowBackground())")
                 pos = s_close + 1
