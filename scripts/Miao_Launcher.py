@@ -198,6 +198,7 @@ def patch_settings_tsv(engine_dir: Path) -> None:
     lines = tsv.read_text(encoding="utf-8").splitlines()
     out = []
     seen = set()
+    valid_sections = []
 
     for ln in lines:
         if not ln.strip() or ln.lstrip().startswith("#"):
@@ -208,9 +209,10 @@ def patch_settings_tsv(engine_dir: Path) -> None:
         seen.add(var)
 
         if len(parts) >= 8:
-            # Việt hóa tên nhóm (cột 5)
+            # GIỮ NGUYÊN mã nhóm (cột 5) để dm/games/settings.py kiểm duyệt hợp lệ 100%
             sec = parts[5].strip()
-            parts[5] = SECTION_VI.get(sec, sec)
+            if sec and sec not in valid_sections:
+                valid_sections.append(sec)
 
             # Mở DM_NVN_ANISO cho cả iOS
             if var == "DM_NVN_ANISO":
@@ -229,38 +231,48 @@ def patch_settings_tsv(engine_dir: Path) -> None:
         else:
             out.append(ln)
 
+    # Chọn đúng mã nhóm hợp lệ có sẵn trong settings.tsv (tuyệt đối không gây lỗi unknown section)
+    game_sec = next(
+        (s for s in valid_sections if s.lower() in ("game", "display", "graphics", "video")),
+        valid_sections[0] if valid_sections else "game",
+    )
+    ctrl_sec = next(
+        (s for s in valid_sections if s.lower() in ("controls", "controller", "input", "touch")),
+        game_sec,
+    )
+
     # Thêm các mục độc quyền của miaomiaocutene
     if "DM_MIAO_PRESET" not in seen:
         out.insert(
             1 if out and out[0].startswith("#") else 0,
-            "DM_MIAO_PRESET\tchoice\t"
-            "0=Tùy chỉnh thủ công,"
-            "1=Máy cũ / Mát máy (13P–14PM),"
-            "2=Cân bằng (15P / iPad M1–M2),"
-            "3=Đồ họa cao (16P+ / iPad M3–M4)"
-            "\t0\tplatform:ios\tTrò chơi\t"
-            "Cấu hình nhanh theo dòng máy\t"
-            "Tự động chỉnh độ phân giải, FPS, Aniso & Texture tối ưu (giữ MetalFX tránh đen màn hình).\tlevel=basic",
+            f"DM_MIAO_PRESET\tchoice\t"
+            f"0=Tùy chỉnh thủ công,"
+            f"1=Máy cũ / Mát máy (13P–14PM),"
+            f"2=Cân bằng (15P / iPad M1–M2),"
+            f"3=Đồ họa cao (16P+ / iPad M3–M4)"
+            f"\t0\tplatform:ios\t{game_sec}\t"
+            f"Cấu hình nhanh theo dòng máy\t"
+            f"Tự động chỉnh độ phân giải, FPS, Aniso & Texture tối ưu (giữ MetalFX tránh đen màn hình).\tlevel=basic",
         )
     if "DM_NVN_ANISO" not in seen:
         out.append(
-            "DM_NVN_ANISO\tchoice\t0=Mặc định,16=Aniso 16x\t16\tgfxapi:nvn\tTrò chơi\t"
-            "Lọc mặt cỏ (Aniso 16x)\tGiúp mặt cỏ và vạch vôi nhìn chéo sắc nét hơn.\tlevel=basic"
+            f"DM_NVN_ANISO\tchoice\t0=Mặc định,16=Aniso 16x\t16\tgfxapi:nvn\t{game_sec}\t"
+            f"Lọc mặt cỏ (Aniso 16x)\tGiúp mặt cỏ và vạch vôi nhìn chéo sắc nét hơn.\tlevel=basic"
         )
     if "DM_MIAO_COLOR" not in seen:
         out.append(
-            "DM_MIAO_COLOR\tchoice\t0=Mặc định (Gốc),1=Cỏ tươi sống động,2=Điện ảnh\t0\talways\tTrò chơi\t"
-            "Chỉnh màu\tmiaomiaochinhmau\tlevel=basic"
+            f"DM_MIAO_COLOR\tchoice\t0=Mặc định (Gốc),1=Cỏ tươi sống động,2=Điện ảnh\t0\talways\t{game_sec}\t"
+            f"Chỉnh màu\tmiaomiaochinhmau\tlevel=basic"
         )
     if "DM_MIAO_SHARP" not in seen:
         out.append(
-            "DM_MIAO_SHARP\tchoice\t0=Tắt,1=Nhẹ (Khuyên dùng),2=Sắc nét (CAS+)\t1\talways\tTrò chơi\t"
-            "Lọc làm nét (CAS)\tLàm nét mặt cỏ, số áo và khuôn mặt cầu thủ mà hầu như không tốn thêm FPS hay RAM.\tlevel=basic"
+            f"DM_MIAO_SHARP\tchoice\t0=Tắt,1=Nhẹ (Khuyên dùng),2=Sắc nét (CAS+)\t1\talways\t{game_sec}\t"
+            f"Lọc làm nét (CAS)\tLàm nét mặt cỏ, số áo và khuôn mặt cầu thủ mà hầu như không tốn thêm FPS hay RAM.\tlevel=basic"
         )
     if "DM_MIAO_VN_BUTTONS" not in seen:
         out.append(
-            "DM_MIAO_VN_BUTTONS\ttoggle\t-\t1\tplatform:ios\tĐiều khiển\t"
-            "Nhãn nút đá bóng tiếng Việt\tĐổi A/B/X/Y/ZR sang Sút, Chuyền, Chọc, Tạt, Chạy.\tlevel=basic"
+            f"DM_MIAO_VN_BUTTONS\ttoggle\t-\t1\tplatform:ios\t{ctrl_sec}\t"
+            f"Nhãn nút đá bóng tiếng Việt\tĐổi A/B/X/Y/ZR sang Sút, Chuyền, Chọc, Tạt, Chạy.\tlevel=basic"
         )
 
     tsv.write_text("\n".join(out) + "\n", encoding="utf-8")
