@@ -252,6 +252,11 @@ def patch_settings_tsv(engine_dir: Path) -> None:
             "DM_MIAO_COLOR\tchoice\t0=Mặc định (Gốc),1=Cỏ tươi sống động,2=Điện ảnh\t0\talways\tTrò chơi\t"
             "Chỉnh màu\tmiaomiaochinhmau\tlevel=basic"
         )
+    if "DM_MIAO_SHARP" not in seen:
+        out.append(
+            "DM_MIAO_SHARP\tchoice\t0=Tắt,1=Nhẹ (Khuyên dùng),2=Sắc nét (CAS+)\t1\talways\tTrò chơi\t"
+            "Lọc làm nét (CAS)\tLàm nét mặt cỏ, số áo và khuôn mặt cầu thủ mà hầu như không tốn thêm FPS hay RAM.\tlevel=basic"
+        )
     if "DM_MIAO_VN_BUTTONS" not in seen:
         out.append(
             "DM_MIAO_VN_BUTTONS\ttoggle\t-\t1\tplatform:ios\tĐiều khiển\t"
@@ -299,7 +304,8 @@ def patch_main_m_presets(engine_dir: Path) -> None:
         "    setenv(\"DM_NVN_TEX_MIP_SKIP\", \"0\", 1);",
         "}",
         "const char *_miao_c = getenv(\"DM_MIAO_COLOR\");",
-        "if (_miao_c && strcmp(_miao_c, \"0\") != 0) {",
+        "const char *_miao_s = getenv(\"DM_MIAO_SHARP\");",
+        "if ((_miao_c && strcmp(_miao_c, \"0\") != 0) || (_miao_s && strcmp(_miao_s, \"0\") != 0)) {",
         "    setenv(\"DM_FX_DIRECT\", \"0\", 1);",
         "}",
     ]
