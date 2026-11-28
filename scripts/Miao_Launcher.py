@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """
-miao_launcher.py — Đại tu Glass Launcher v2 cho EA SPORTS FC 27 iOS:
-  - Ảnh nền toàn màn hình phủ cả 2 cột trái & phải + 100% ô cài đặt kính mờ trong suốt
-  - Thẻ Floating Credit "Port by miaomiaocutene" + icon mèo hồng (không đè chữ, mờ gọn khi cuộn)
-  - Việt hóa 100% settings.tsv, tên nhóm, mô tả và nút "Chơi ngay"
-  - 3 Preset cấu hình theo dòng máy (giữ MetalFX trên A16 để tránh đen màn hình)
-  - Đèn báo trạng thái romfs.img + nút Đặt lại Save an toàn (tắt tự động chép Squad gây crash)
-  - Hệ thống kích hoạt Email qua Supabase (1 Email = 1 Máy) + nút nhỏ "Bỏ qua (Chơi thử 10 phút)"
-    kèm dòng báo "Bạn đang chơi bản dùng thử của miaomiaocutene..." và khóa màn hình khi hết 10 phút
+miao_launcher.py (v2.1) — Đại tu Glass Launcher v2.1 cho EA SPORTS FC 27 iOS:
+  1. Việt hóa settings.tsv (giữ nguyên mã nhóm section gốc để qua dm/games/settings.py 100%).
+  2. Preset cấu hình nhanh theo dòng máy (Preset 1/2/3):
+     - Loại bỏ hoàn toàn DM_NVN_TEX_MIP_SKIP=1 và DM_PSO_MTL4=0 khỏi Preset 1 (hết lỗi đen màn 3D).
+     - Đồng bộ trực tiếp trên Launcher: chọn Preset 1/2/3 tự áp cấu hình + khóa mờ các mục bên dưới;
+       chọn "Tùy chỉnh thủ công" sẽ mở khóa lại ngay (không đoán tên biến nội bộ của Launcher.swift).
+  3. Ảnh nền phủ kín 100% toàn màn hình (cả cột trái & cột phải) thông qua UIWindow/root UIImageView,
+     không đè lên màn hình nhắc chọn romfs.img gốc.
+  4. Luồng Email Supabase + 10 phút chơi thử NGẦM (không hiện thanh đếm ngược thừa):
+     - Mở Launcher lần đầu (chưa kích hoạt): hiện popup kính mờ gọn đẹp (ScrollView + nút Xong trên
+       bàn phím + nhấn Return để kích hoạt + chạm ngoài tự hạ bàn phím) kèm nút nhỏ "Bỏ qua".
+     - Bấm "Bỏ qua" hoặc email chưa duyệt: chơi bình thường, đếm ngầm 10 phút theo giờ server Supabase
+       (miao_check_trial) + Keychain; mất mạng lần đầu sẽ không cho qua cửa hậu.
+     - Hết 10 phút: phủ UIWindow khóa toàn màn hình (không gây crash luồng game) + khóa cứng Launcher
+       với đúng thông báo: "Bạn đang chơi bản leak vui lòng ủng hộ Dev Miaomiaocutene", kèm nút
+       mở Discord và ô nhập Email kích hoạt.
+  5. Tắt autoInstallIfEmpty() tránh crash save + giữ nút Cài Squad & Đặt lại Save thủ công.
 """
 
 import argparse
@@ -17,156 +26,96 @@ import subprocess
 from pathlib import Path
 
 
-# Bản dịch 100% tên nhóm và các biến cài đặt trong settings.tsv
-SECTION_VI = {
-    "Game": "Trò chơi",
-    "Display": "Hiển thị",
-    "Graphics": "Đồ họa",
-    "Video": "Hiển thị",
-    "Audio": "Âm thanh",
-    "Sound": "Âm thanh",
-    "Controls": "Điều khiển",
-    "Controller": "Điều khiển",
-    "Touch": "Cảm ứng",
-    "Input": "Điều khiển",
-    "Performance": "Hiệu năng",
-    "Advanced": "Nâng cao",
-    "Debug": "Nâng cao",
-    "System": "Hệ thống",
-}
-
 VAR_VI = {
     "DM_NVN_TEX_MIP_SKIP": (
-        "0=Gốc (Sắc nét),1=Giảm 1 bậc (Mát máy),2=Thấp (Tiết kiệm RAM)",
-        None,
+        "0=Gốc (Sắc nét),1=Giảm 1 bậc,2=Thấp",
+        "0",
         "Chất lượng vân bề mặt (Texture)",
-        "Giảm bậc mip texture để tiết kiệm RAM và giảm nóng máy.",
+        "Giữ Gốc (0) trên FC 27 để tránh lỗi đen sân cỏ 3D.",
     ),
     "DM_FPS_TARGET": (
         "30=30 fps (Mát máy),60=60 fps (Mượt)",
-        "60",
-        "Tốc độ khung hình (FPS)",
-        "Chọn 30 fps cho máy dưới 15 Pro nếu máy nóng hoặc rè tiếng.",
-    ),
-    "DM_FRAMEGEN": (
         None,
-        None,
-        "Tạo khung hình (Frame Gen)",
-        "Nội suy thêm khung hình từ 30 lên 60 fps bằng MetalFX (tốn thêm GPU).",
+        "Giới hạn khung hình (FPS)",
+        "30 fps giúp máy 6 GB RAM mát và ổn định; 60 fps cho máy chip mạnh.",
     ),
     "DM_OPMODE": (
-        "1=Docked (1080p),0=Handheld (720p)",
-        "0",
-        "Chế độ hiển thị (Độ phân giải)",
-        "Handheld 720p mượt và mát máy hơn; Docked 1080p nét hơn cho máy mạnh.",
+        "0=Cầm tay (720p),1=Docked (1080p)",
+        None,
+        "Chế độ độ phân giải",
+        "720p nhẹ máy; 1080p sắc nét hơn cho iPhone 16 Pro / iPad chip M.",
     ),
     "DM_PRESENT_UPSCALE": (
-        "metalfx=MetalFX (Khuyên dùng),off=Standard (Dễ đen trên A16)",
+        "metalfx=MetalFX (Khuyên dùng),off=Tiêu chuẩn (Không khuyên dùng A16)",
         "metalfx",
-        "Nâng nét (Upscaling)",
-        "Giữ MetalFX trên iPhone 14 Pro / A16 để tránh lỗi đen màn hình.",
+        "Nâng độ phân giải (Upscale)",
+        "Luôn giữ MetalFX để hình sắc nét và tránh lỗi màn hình đen trên chip A16.",
     ),
     "DM_NVN_ANISO": (
-        "0=Mặc định,16=Aniso 16x",
+        "0=Tắt (Nhẹ máy),16=Aniso 16x (Cỏ nét)",
         "16",
         "Lọc mặt cỏ (Aniso 16x)",
         "Giúp mặt cỏ và vạch vôi nhìn chéo sắc nét hơn.",
-    ),
-    "DM_LANG": (
-        None,
-        None,
-        "Ngôn ngữ gốc của game",
-        "Giữ en-GB để khớp trọn vẹn gói Việt hóa 1.8d.310c.",
-    ),
-    "DM_PICTURE_FIT": (
-        "fit=Vừa khung (16:9),fill=Tràn viền",
-        None,
-        "Tỷ lệ khung hình",
-        "Hiển thị vừa màn hình 16:9 hoặc phóng tràn viền.",
-    ),
-    "DM_ROTATION": (
-        None,
-        None,
-        "Xoay màn hình",
-        "Tự động xoay ngang hoặc khóa cố định hướng màn hình.",
     ),
     "DM_SHOW_FPS": (
         None,
         None,
         "Hiện bộ đếm FPS",
-        "Hiển thị số khung hình/giây ở góc màn hình khi chơi.",
+        "Hiển thị số khung hình/giây ở góc màn hình.",
+    ),
+    "DM_PSO_MTL4": (
+        None,
+        None,
+        "Đường ống Metal 4 (PSO)",
+        "Tăng tốc biên dịch shader trên iOS mới (giữ mặc định cho ổn định).",
+    ),
+    "DM_GUEST_FILE": (
+        None,
+        None,
+        "Tối ưu bộ nhớ tệp game",
+        "Giảm áp lực RAM trên thiết bị 6 GB.",
+    ),
+    "DM_PRESENT_SNAP": (
+        None,
+        None,
+        "Đệm khung hình (Frame Buffering)",
+        "Giảm chờ GPU giữa các khung hình.",
+    ),
+    "DM_THERMAL_CAP": (
+        None,
+        None,
+        "Tự hạ FPS khi nóng máy",
+        "Tự động giữ 30 fps khi máy nóng để tránh văng game.",
+    ),
+    "DM_AUDIO": (
+        None,
+        None,
+        "Âm thanh trò chơi",
+        "Bật hoặc tắt âm thanh Core Audio.",
     ),
     "DM_AUDIO_MIX": (
         None,
         None,
         "Trộn âm thanh nền",
-        "Cho phép nghe nhạc/Discord song song khi đang đá.",
-    ),
-    "DM_TOUCH_HAPTICS": (
-        None,
-        None,
-        "Rung nhẹ khi chạm nút",
-        "Phản hồi rung Taptic khi bấm nút cảm ứng.",
-    ),
-    "DM_TOUCH_SIZE": (
-        "small=Nhỏ,medium=Vừa,large=Lớn",
-        None,
-        "Kích cỡ tay cầm ảo",
-        "Điều chỉnh kích thước cụm nút cảm ứng trên màn hình.",
-    ),
-    "DM_TOUCH_STICK": (
-        None,
-        None,
-        "Vị trí cần analog trái",
-        "Đặt cần di chuyển ở góc thấp hoặc cao hơn cho dễ cầm.",
+        "Cho phép nghe nhạc/Discord song song khi đang chơi.",
     ),
     "DM_RUMBLE": (
         None,
         None,
-        "Rung tay cầm",
-        "Bật/tắt rung khi va chạm, sút trúng cột dọc.",
+        "Rung tay cầm / Haptic",
+        "Bật phản hồi rung khi sút bóng hoặc va chạm.",
     ),
-    "DM_RUMBLE_GAIN": (
+    "DM_ROTATION": (
         None,
         None,
-        "Cường độ rung",
-        "Tăng hoặc giảm độ mạnh của phản hồi rung.",
+        "Xoay màn hình",
+        "Tự động xoay ngang hoặc cố định hướng màn hình.",
     ),
-    "DM_RUMBLE_MIN": (
+    "DM_LANG": (
         None,
         None,
-        "Ngưỡng rung tối thiểu",
-        "Bỏ qua các rung quá nhẹ.",
-    ),
-    "DM_PAD_PRESS_TO_JOIN": (
-        None,
-        None,
-        "Bấm nút để nhận tay cầm phụ",
-        "Dùng khi kết nối nhiều tay cầm Bluetooth cùng lúc.",
-    ),
-    "DM_PRESENT_SNAP": (
-        None,
-        None,
-        "Chụp khung hình xuất (Nâng cao)",
-        "Tắt mặc định để tối ưu hiệu năng.",
-    ),
-    "DM_PSO_MTL4": (
-        None,
-        None,
-        "Biên dịch Metal 4 (Nâng cao)",
-        "Tắt trên máy dưới 15 Pro để tránh tụt RAM và lỗi shader.",
-    ),
-    "DM_PSO_PREBUILD": (
-        None,
-        None,
-        "Nạp trước shader (Prebuild)",
-        "Giúp giảm khựng khi lần đầu vào sân vận động.",
-    ),
-    "DM_NVN_ENC_THREAD": (
-        None,
-        None,
-        "Luồng mã hóa Metal riêng",
-        "Tăng FPS trên đa nhân; giữ bật mặc định.",
+        "Ngôn ngữ dữ liệu game",
+        "Giữ en-GB để khớp gói Việt hóa 1.8d.310c.",
     ),
     "DM_NVN_PREFETCH": (
         None,
@@ -189,6 +138,58 @@ VAR_VI = {
 }
 
 
+def find_matching_brace(s: str, open_idx: int) -> int:
+    depth = 0
+    in_str = False
+    in_line_comment = False
+    in_block_comment = False
+    i = open_idx
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        nxt = s[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == '"':
+            in_str = True
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
 def patch_settings_tsv(engine_dir: Path) -> None:
     tsv = engine_dir / "dm/games/settings.tsv"
     if not tsv.is_file():
@@ -209,12 +210,11 @@ def patch_settings_tsv(engine_dir: Path) -> None:
         seen.add(var)
 
         if len(parts) >= 8:
-            # GIỮ NGUYÊN mã nhóm (cột 5) để dm/games/settings.py kiểm duyệt hợp lệ 100%
+            # GIỮ NGUYÊN mã nhóm section gốc để dm/games/settings.py hợp lệ 100%
             sec = parts[5].strip()
             if sec and sec not in valid_sections:
                 valid_sections.append(sec)
 
-            # Mở DM_NVN_ANISO cho cả iOS
             if var == "DM_NVN_ANISO":
                 parts[4] = "gfxapi:nvn"
 
@@ -231,7 +231,6 @@ def patch_settings_tsv(engine_dir: Path) -> None:
         else:
             out.append(ln)
 
-    # Chọn đúng mã nhóm hợp lệ có sẵn trong settings.tsv (tuyệt đối không gây lỗi unknown section)
     game_sec = next(
         (s for s in valid_sections if s.lower() in ("game", "display", "graphics", "video")),
         valid_sections[0] if valid_sections else "game",
@@ -241,22 +240,10 @@ def patch_settings_tsv(engine_dir: Path) -> None:
         game_sec,
     )
 
-    # Thêm các mục độc quyền của miaomiaocutene
-    if "DM_MIAO_PRESET" not in seen:
-        out.insert(
-            1 if out and out[0].startswith("#") else 0,
-            f"DM_MIAO_PRESET\tchoice\t"
-            f"0=Tùy chỉnh thủ công,"
-            f"1=Máy cũ / Mát máy (13P–14PM),"
-            f"2=Cân bằng (15P / iPad M1–M2),"
-            f"3=Đồ họa cao (16P+ / iPad M3–M4)"
-            f"\t0\tplatform:ios\t{game_sec}\t"
-            f"Cấu hình nhanh theo dòng máy\t"
-            f"Tự động chỉnh độ phân giải, FPS, Aniso & Texture tối ưu (giữ MetalFX tránh đen màn hình).\tlevel=basic",
-        )
+    # Lưu ý: DM_MIAO_PRESET nằm trong MiaoTopToolsSection (tránh lặp 2 lần và khóa được các Section bên dưới)
     if "DM_NVN_ANISO" not in seen:
         out.append(
-            f"DM_NVN_ANISO\tchoice\t0=Mặc định,16=Aniso 16x\t16\tgfxapi:nvn\t{game_sec}\t"
+            f"DM_NVN_ANISO\tchoice\t0=Tắt (Nhẹ máy),16=Aniso 16x (Cỏ nét)\t16\tgfxapi:nvn\t{game_sec}\t"
             f"Lọc mặt cỏ (Aniso 16x)\tGiúp mặt cỏ và vạch vôi nhìn chéo sắc nét hơn.\tlevel=basic"
         )
     if "DM_MIAO_COLOR" not in seen:
@@ -266,8 +253,8 @@ def patch_settings_tsv(engine_dir: Path) -> None:
         )
     if "DM_MIAO_SHARP" not in seen:
         out.append(
-            f"DM_MIAO_SHARP\tchoice\t0=Tắt,1=Nhẹ (Khuyên dùng),2=Sắc nét (CAS+)\t1\talways\t{game_sec}\t"
-            f"Lọc làm nét (CAS)\tLàm nét mặt cỏ, số áo và khuôn mặt cầu thủ mà hầu như không tốn thêm FPS hay RAM.\tlevel=basic"
+            f"DM_MIAO_SHARP\tchoice\t0=Tắt (An toàn),1=Nhẹ,2=Sắc nét (CAS+)\t0\talways\t{game_sec}\t"
+            f"Lọc làm nét (CAS)\tLàm nét mặt cỏ và số áo (mặc định Tắt để ưu tiên ổn định tuyệt đối).\tlevel=basic"
         )
     if "DM_MIAO_VN_BUTTONS" not in seen:
         out.append(
@@ -276,13 +263,13 @@ def patch_settings_tsv(engine_dir: Path) -> None:
         )
 
     tsv.write_text("\n".join(out) + "\n", encoding="utf-8")
-    print(f"[LAUNCHER] Đã Việt hóa 100% {tsv} + thêm 3 Preset dòng máy, Chỉnh màu & Nhãn nút VN.")
+    print(f"[LAUNCHER] Đã Việt hóa {tsv} (giữ nguyên section gốc {valid_sections}).")
 
 
 def patch_main_m_presets(engine_dir: Path) -> None:
     """
-    Áp đặt cấu hình DM_MIAO_PRESET (1=Máy cũ, 2=Cân bằng, 3=Đồ họa cao) và DM_FX_DIRECT=0 khi bật Chỉnh màu.
-    Chỉ chèn vào BÊN TRONG thân hàm để tuyệt đối không gây lỗi biên dịch Objective-C.
+    Áp đặt cấu hình DM_MIAO_PRESET an toàn (KHÔNG ép DM_NVN_TEX_MIP_SKIP=1 hay DM_PSO_MTL4=0
+    vốn gây đen sân cỏ 3D trên FC 27). Chỉ chèn vào BÊN TRONG thân hàm.
     """
     main_m = engine_dir / "dm/ios/Sources/main.m"
     if not main_m.is_file():
@@ -292,28 +279,24 @@ def patch_main_m_presets(engine_dir: Path) -> None:
         return
 
     hook_lines = [
-        "// MIAO_PRESET_HOOK",
+        "// MIAO_PRESET_HOOK (v2.1 — an toàn 100%, không gây đen màn 3D)",
         "const char *_miao_p = getenv(\"DM_MIAO_PRESET\");",
         "if (_miao_p && strcmp(_miao_p, \"1\") == 0) {",
         "    setenv(\"DM_OPMODE\", \"0\", 1);",
         "    setenv(\"DM_FPS_TARGET\", \"30\", 1);",
         "    setenv(\"DM_PRESENT_UPSCALE\", \"metalfx\", 1);",
         "    setenv(\"DM_NVN_ANISO\", \"0\", 1);",
-        "    setenv(\"DM_NVN_TEX_MIP_SKIP\", \"1\", 1);",
-        "    setenv(\"DM_PSO_MTL4\", \"0\", 1);",
         "    setenv(\"DM_GUEST_FILE\", \"1\", 1);",
         "} else if (_miao_p && strcmp(_miao_p, \"2\") == 0) {",
         "    setenv(\"DM_OPMODE\", \"0\", 1);",
         "    setenv(\"DM_FPS_TARGET\", \"60\", 1);",
         "    setenv(\"DM_PRESENT_UPSCALE\", \"metalfx\", 1);",
         "    setenv(\"DM_NVN_ANISO\", \"16\", 1);",
-        "    setenv(\"DM_NVN_TEX_MIP_SKIP\", \"0\", 1);",
         "} else if (_miao_p && strcmp(_miao_p, \"3\") == 0) {",
         "    setenv(\"DM_OPMODE\", \"1\", 1);",
         "    setenv(\"DM_FPS_TARGET\", \"60\", 1);",
         "    setenv(\"DM_PRESENT_UPSCALE\", \"metalfx\", 1);",
         "    setenv(\"DM_NVN_ANISO\", \"16\", 1);",
-        "    setenv(\"DM_NVN_TEX_MIP_SKIP\", \"0\", 1);",
         "}",
         "const char *_miao_c = getenv(\"DM_MIAO_COLOR\");",
         "const char *_miao_s = getenv(\"DM_MIAO_SHARP\");",
@@ -322,7 +305,6 @@ def patch_main_m_presets(engine_dir: Path) -> None:
         "}",
     ]
 
-    # 1) Ưu tiên chèn ngay sau '{' của định nghĩa hàm boot_thread / dm_main / dm_run_game
     m_def = re.search(
         r"^[ \t]*(?:static[ \t]+)?(?:void[ \t]*\*[ \t]*|int[ \t]+|void[ \t]+)(?:boot_thread|dm_main|dm_run_game)\s*\([^;{}]*\)\s*\{",
         src,
@@ -331,10 +313,9 @@ def patch_main_m_presets(engine_dir: Path) -> None:
     if m_def:
         body = "\n" + "\n".join("    " + ln for ln in hook_lines) + "\n"
         main_m.write_text(src[: m_def.end()] + body + src[m_def.end() :], encoding="utf-8")
-        print(f"[LAUNCHER] Đã thêm xử lý Preset + Color vào đầu thân hàm trong {main_m}.")
+        print(f"[LAUNCHER] Đã thêm xử lý Preset an toàn v2.1 vào đầu thân hàm trong {main_m}.")
         return
 
-    # 2) Fallback: chỉ chèn trước lời gọi hàm có thụt lề (bên trong thân hàm)
     m_call = re.search(
         r"^([ \t]+)(?:[A-Za-z_][A-Za-z0-9_]*[ \t]*=[ \t]*)?(?:dm_main|nnosInitialize)\s*\(",
         src,
@@ -344,708 +325,842 @@ def patch_main_m_presets(engine_dir: Path) -> None:
         indent = m_call.group(1)
         body = "\n".join(indent + ln for ln in hook_lines) + "\n"
         main_m.write_text(src[: m_call.start()] + body + src[m_call.start() :], encoding="utf-8")
-        print(f"[LAUNCHER] Đã thêm xử lý Preset + Color trước lời gọi hàm trong {main_m}.")
+        print(f"[LAUNCHER] Đã thêm xử lý Preset an toàn v2.1 trước lời gọi hàm trong {main_m}.")
         return
 
-    print(f"[LAUNCHER] Không thấy vị trí thân hàm an toàn trong {main_m} — bỏ qua để đảm bảo xcodebuild sạch.")
+    print(f"[LAUNCHER] Không thấy vị trí thân hàm an toàn trong {main_m} — bỏ qua.")
 
 
-SWIFT_MIAO_V2 = r'''
+SWIFT_MIAO_V21 = r'''
 // ============================================================================
-// === MIAO GLASS LAUNCHER v2 + SUPABASE EMAIL GATE + 10-MIN TRIAL + TOOLS ===
+// === MIAO GLASS LAUNCHER v2.1 — FULL-SCREEN BG + SILENT 10-MIN LOCK + PRESET
 // ============================================================================
 import Security
 
-private enum MiaoKeychain {
-    static let service = "com.miaomiaocutene.fc27.auth"
+private let kMiaoDiscordURL = URL(string: "https://discord.com/users/893716299014873088")!
 
-    static func read(_ account: String) -> String? {
+private func miaoDismissKeyboard() {
+    UIApplication.shared.sendAction(
+        #selector(UIResponder.resignFirstResponder),
+        to: nil,
+        from: nil,
+        for: nil
+    )
+}
+
+// MARK: - Keychain lưu trữ bền vững (không mất khi xóa app cài lại / chống chỉnh giờ)
+private enum MiaoKeychain {
+    private static let service = "vn.miaomiaocutene.fc27.license"
+
+    static func read(_ key: String) -> String? {
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
+            kSecAttrAccount as String: key,
             kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        let status = SecItemCopyMatching(q as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data,
+              let str = String(data: data, encoding: .utf8) else { return nil }
+        return str
     }
 
-    static func write(_ value: String, account: String) {
+    static func write(_ value: String, for key: String) {
         let data = Data(value.utf8)
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account
+            kSecAttrAccount as String: key,
         ]
-        SecItemDelete(q as CFDictionary)
-        var add = q
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        if SecItemUpdate(q as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
+            var add = q
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(add as CFDictionary, nil)
+        }
     }
 
     static func deviceID() -> String {
-        if let existing = read("device_id"), !existing.isEmpty {
-            return existing
-        }
+        if let existing = read("device_id"), !existing.isEmpty { return existing }
         let fresh = UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString
-        write(fresh, account: "device_id")
+        write(fresh, for: "device_id")
         return fresh
     }
 }
 
+// MARK: - Quản lý Preset (nhảy giá trị thật vào env.txt + khóa mờ các mục bên dưới)
+private final class MiaoPresetState: ObservableObject {
+    static let shared = MiaoPresetState()
+    private let key = "DM_MIAO_PRESET"
+
+    @Published var preset: Int {
+        didSet {
+            UserDefaults.standard.set(String(preset), forKey: key)
+            applyPresetToEnv(preset)
+        }
+    }
+
+    var isLocked: Bool { preset != 0 }
+
+    var summaryText: String {
+        switch preset {
+        case 1: return "720p · 30 fps · MetalFX · Aniso Tắt (đang khóa cài đặt dưới)"
+        case 2: return "720p · 60 fps · MetalFX · Aniso 16x (đang khóa cài đặt dưới)"
+        case 3: return "1080p · 60 fps · MetalFX · Aniso 16x (đang khóa cài đặt dưới)"
+        default: return "Tự do chỉnh từng thông số bên dưới"
+        }
+    }
+
+    private init() {
+        if let saved = UserDefaults.standard.string(forKey: key), let v = Int(saved) {
+            self.preset = v
+        } else {
+            self.preset = 0
+        }
+        if self.preset != 0 {
+            applyPresetToEnv(self.preset)
+        }
+    }
+
+    private func applyPresetToEnv(_ mode: Int) {
+        setenv("DM_MIAO_PRESET", String(mode), 1)
+        let updates: [String: String]
+        switch mode {
+        case 1:
+            updates = [
+                "DM_MIAO_PRESET": "1",
+                "DM_OPMODE": "0",
+                "DM_FPS_TARGET": "30",
+                "DM_PRESENT_UPSCALE": "metalfx",
+                "DM_NVN_ANISO": "0",
+                "DM_GUEST_FILE": "1",
+            ]
+        case 2:
+            updates = [
+                "DM_MIAO_PRESET": "2",
+                "DM_OPMODE": "0",
+                "DM_FPS_TARGET": "60",
+                "DM_PRESENT_UPSCALE": "metalfx",
+                "DM_NVN_ANISO": "16",
+            ]
+        case 3:
+            updates = [
+                "DM_MIAO_PRESET": "3",
+                "DM_OPMODE": "1",
+                "DM_FPS_TARGET": "60",
+                "DM_PRESENT_UPSCALE": "metalfx",
+                "DM_NVN_ANISO": "16",
+            ]
+        default:
+            updates = ["DM_MIAO_PRESET": "0"]
+        }
+
+        for (k, v) in updates {
+            setenv(k, v, 1)
+            UserDefaults.standard.set(v, forKey: k)
+        }
+        Self.mergeIntoEnvTxt(updates)
+    }
+
+    private static func mergeIntoEnvTxt(_ updates: [String: String]) {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let envURL = docs.appendingPathComponent("env.txt")
+        var lines: [String] = []
+        if let raw = try? String(contentsOf: envURL, encoding: .utf8) {
+            lines = raw.components(separatedBy: .newlines)
+        }
+        var seen = Set<String>()
+        var out: [String] = []
+        for ln in lines {
+            let trimmed = ln.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") {
+                if !trimmed.isEmpty { out.append(ln) }
+                continue
+            }
+            if let eq = trimmed.firstIndex(of: "=") {
+                let k = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
+                if let newVal = updates[k] {
+                    out.append("\(k)=\(newVal)")
+                    seen.insert(k)
+                    continue
+                }
+            }
+            out.append(ln)
+        }
+        for (k, v) in updates where !seen.contains(k) {
+            out.append("\(k)=\(v)")
+        }
+        try? (out.joined(separator: "\n") + "\n").write(to: envURL, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Quản lý Bản quyền Supabase & 10 phút chơi thử NGẦM (không hiện đồng hồ)
 private final class MiaoSupporterManager: ObservableObject {
     static let shared = MiaoSupporterManager()
 
     @Published var emailInput: String = ""
-    @Published var isActivated: Bool = false
-    @Published var activatedEmail: String = ""
-    @Published var statusMessage: String = ""
-    @Published var isBusy: Bool = false
-    @Published var skippedForTrial: Bool = false
-    @Published var remainingTrialSeconds: Int = 600
+    @Published var isUnlocked: Bool = false
+    @Published var isChecking: Bool = false
+    @Published var statusText: String = ""
+    @Published var showStartupModal: Bool = false
+    @Published var isTrialExpired: Bool = false
 
     private var trialTimer: Timer?
-    private weak var trialBannerLabel: UILabel?
-    private weak var lockOverlayView: UIView?
+    private var trialDeadlineMono: TimeInterval?
+    private var lockWindow: UIWindow?
 
     private var supabaseURL: String {
         (Bundle.main.object(forInfoDictionaryKey: "MiaoSupabaseURL") as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
-
     private var supabaseAnonKey: String {
         (Bundle.main.object(forInfoDictionaryKey: "MiaoSupabaseAnonKey") as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
-
-    var isConfigured: Bool {
-        !supabaseURL.isEmpty && !supabaseAnonKey.isEmpty
-    }
+    var isConfigured: Bool { !supabaseURL.isEmpty && !supabaseAnonKey.isEmpty }
 
     private init() {
-        let savedEmail = MiaoKeychain.read("activated_email") ?? ""
-        let savedAt = Double(MiaoKeychain.read("activated_at") ?? "0") ?? 0
-        self.emailInput = savedEmail
-        // Offline grace 7 ngày (604800 giây)
-        if !savedEmail.isEmpty && (Date().timeIntervalSince1970 - savedAt) < 604800 {
-            self.isActivated = true
-            self.activatedEmail = savedEmail
+        self.emailInput = MiaoKeychain.read("supporter_email") ?? ""
+        if !isConfigured {
+            self.isUnlocked = true
+            self.showStartupModal = false
+            return
         }
-        if let localStart = Double(MiaoKeychain.read("trial_started_at") ?? "0"), localStart > 0 {
-            let elapsed = Int(Date().timeIntervalSince1970 - localStart)
-            self.remainingTrialSeconds = max(0, 600 - elapsed)
+
+        // Kiểm tra bộ nhớ đệm ngoại tuyến 7 ngày cho máy đã duyệt donated = true
+        if let verifiedAtStr = MiaoKeychain.read("verified_at"),
+           let verifiedAt = Double(verifiedAtStr),
+           Date().timeIntervalSince1970 - verifiedAt < 7 * 86400,
+           !self.emailInput.isEmpty {
+            self.isUnlocked = true
+            self.showStartupModal = false
+            // Âm thầm xác minh lại khi có mạng
+            verifyEmail(self.emailInput, silent: true)
+            return
         }
-        if isConfigured && !savedEmail.isEmpty {
-            Task { await self.verify(email: savedEmail, silent: true) }
+
+        // Kiểm tra xem máy đã từng hết 10 phút trước đó chưa
+        if MiaoKeychain.read("trial_expired") == "1" {
+            self.isTrialExpired = true
+            self.showStartupModal = false
+            return
         }
+
+        // Lần đầu vào Launcher -> hiện popup nhập Email gọn đẹp chính giữa
+        self.showStartupModal = true
     }
 
-    @MainActor
-    func verify(email rawEmail: String, silent: Bool = false) async {
-        let email = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !email.isEmpty, email.contains("@") else {
-            if !silent { statusMessage = "Vui lòng nhập email hợp lệ (vd: abcd@gmail.com)." }
+    func verifyEmail(_ rawEmail: String, silent: Bool = false) {
+        let clean = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !clean.isEmpty, clean.contains("@") else {
+            if !silent {
+                DispatchQueue.main.async { self.statusText = "Email không hợp lệ, vui lòng kiểm tra lại." }
+            }
             return
         }
         guard isConfigured, let url = URL(string: "\(supabaseURL)/rest/v1/rpc/miao_verify_supporter") else {
-            if !silent { statusMessage = "Chưa cấu hình SUPABASE_URL / SUPABASE_ANON_KEY khi build." }
             return
         }
-        if !silent {
-            isBusy = true
-            statusMessage = "Đang kiểm tra với hệ thống..."
-        }
-        defer { if !silent { isBusy = false } }
 
-        var req = URLRequest(url: url)
+        if !silent {
+            DispatchQueue.main.async {
+                self.isChecking = true
+                self.statusText = "Đang kiểm tra với máy chủ..."
+            }
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 6)
         req.httpMethod = "POST"
-        req.timeoutInterval = 15
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(supabaseAnonKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        let body: [String: String] = ["p_email": clean, "p_device_id": MiaoKeychain.deviceID()]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-        let payload: [String: String] = [
-            "p_email": email,
-            "p_device_id": MiaoKeychain.deviceID()
-        ]
-        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-
-        do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+        URLSession.shared.dataTask(with: req) { data, _, err in
+            DispatchQueue.main.async {
+                self.isChecking = false
+                if err != nil || data == nil {
+                    if !silent {
+                        self.statusText = "Cần kết nối mạng để xác minh lần đầu."
+                    }
+                    return
+                }
+                guard let data = data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    if !silent { self.statusText = "Phản hồi máy chủ không hợp lệ." }
+                    return
+                }
                 let ok = (obj["ok"] as? Bool) ?? false
                 let msg = (obj["message"] as? String) ?? ""
                 if ok {
-                    self.isActivated = true
-                    self.activatedEmail = email
-                    self.emailInput = email
-                    MiaoKeychain.write(email, account: "activated_email")
-                    MiaoKeychain.write(String(Date().timeIntervalSince1970), account: "activated_at")
-                    if !silent { self.statusMessage = msg.isEmpty ? "Kích hoạt thành công!" : msg }
-                    self.stopTrialAndUnlockUI()
+                    MiaoKeychain.write(clean, for: "supporter_email")
+                    MiaoKeychain.write(String(Date().timeIntervalSince1970), for: "verified_at")
+                    MiaoKeychain.write("0", for: "trial_expired")
+                    self.emailInput = clean
+                    self.isUnlocked = true
+                    self.isTrialExpired = false
+                    self.showStartupModal = false
+                    self.statusText = ""
+                    self.stopTrialTimer()
+                    self.dismissGlobalLockWindow()
+                    miaoDismissKeyboard()
                 } else {
-                    self.isActivated = false
-                    if !silent { self.statusMessage = msg.isEmpty ? "Email chưa được duyệt." : msg }
+                    if silent {
+                        // Bị thu hồi quyền trên Supabase
+                        MiaoKeychain.write("0", for: "verified_at")
+                        self.isUnlocked = false
+                        self.showStartupModal = true
+                    } else {
+                        self.statusText = msg.isEmpty ? "Email chưa được duyệt donated." : msg
+                    }
                 }
             }
-        } catch {
-            if !silent {
-                statusMessage = "Không kết nối được mạng. Hãy bật Wi-Fi/4G rồi thử lại."
-            }
-        }
+        }.resume()
     }
 
-    @MainActor
-    func beginTrialIfNeeded() {
-        guard isConfigured, !isActivated else { return }
-        self.skippedForTrial = true
-        if MiaoKeychain.read("trial_started_at") == nil {
-            MiaoKeychain.write(String(Date().timeIntervalSince1970), account: "trial_started_at")
+    /// Người dùng bấm "Bỏ qua": xác minh mốc 10 phút từ đồng hồ máy chủ Supabase rồi cho chơi âm thầm
+    func skipAndStartSilentTrial() {
+        miaoDismissKeyboard()
+        guard isConfigured, let url = URL(string: "\(supabaseURL)/rest/v1/rpc/miao_check_trial") else {
+            DispatchQueue.main.async { self.showStartupModal = false }
+            return
         }
-        // Đồng bộ giờ máy chủ Supabase để chống chỉnh lùi giờ iPhone
-        Task { await self.syncTrialWithServer() }
-        self.startTrialCountdown()
-    }
 
-    @MainActor
-    private func syncTrialWithServer() async {
-        guard let url = URL(string: "\(supabaseURL)/rest/v1/rpc/miao_check_trial") else { return }
-        var req = URLRequest(url: url)
+        DispatchQueue.main.async {
+            self.isChecking = true
+            self.statusText = "Đang khởi tạo..."
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 6)
         req.httpMethod = "POST"
-        req.timeoutInterval = 12
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(supabaseAnonKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(supabaseAnonKey)", forHTTPHeaderField: "Authorization")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_device_id": MiaoKeychain.deviceID()])
-        if let (data, _) = try? await URLSession.shared.data(for: req),
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let rem = obj["remaining_seconds"] as? Int {
-            self.remainingTrialSeconds = min(self.remainingTrialSeconds, max(0, rem))
-            if self.remainingTrialSeconds <= 0 {
-                self.showTrialExpiredOverlay()
-            }
-        }
-    }
+        let body: [String: String] = ["p_device_id": MiaoKeychain.deviceID()]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
-    @MainActor
-    private func startTrialCountdown() {
-        trialTimer?.invalidate()
-        installTrialBanner()
-        trialTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self = self else { return }
-                if self.isActivated {
-                    self.stopTrialAndUnlockUI()
+        URLSession.shared.dataTask(with: req) { data, _, err in
+            DispatchQueue.main.async {
+                self.isChecking = false
+                if err != nil || data == nil {
+                    // Chặn cửa hậu tắt Wi-Fi/4G ở lần mở đầu tiên
+                    self.statusText = "Cần kết nối mạng để xác minh lần đầu."
                     return
                 }
-                if self.remainingTrialSeconds > 0 {
-                    self.remainingTrialSeconds -= 1
-                    self.updateTrialBannerText()
+                guard let data = data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    self.statusText = "Không thể kết nối máy chủ, vui lòng thử lại."
+                    return
                 }
-                if self.remainingTrialSeconds <= 0 {
-                    self.trialTimer?.invalidate()
-                    self.showTrialExpiredOverlay()
+                let rem = (obj["remaining_seconds"] as? Int) ?? 0
+                if rem <= 0 {
+                    self.triggerTrialExpired()
+                } else {
+                    self.showStartupModal = false
+                    self.statusText = ""
+                    self.startSilentCountdown(remainingSeconds: rem)
                 }
             }
-        }
+        }.resume()
     }
 
-    @MainActor
-    private func keyWindow() -> UIWindow? {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }
-            .first { $0.isKeyWindow }
-    }
-
-    @MainActor
-    private func installTrialBanner() {
-        guard let win = keyWindow() else { return }
-        if trialBannerLabel != nil {
-            updateTrialBannerText()
-            return
-        }
-        let lbl = UILabel()
-        lbl.font = .systemFont(ofSize: 11, weight: .semibold)
-        lbl.textColor = .white
-        lbl.textAlignment = .center
-        lbl.backgroundColor = UIColor(red: 0.85, green: 0.20, blue: 0.50, alpha: 0.72)
-        lbl.layer.cornerRadius = 10
-        lbl.layer.masksToBounds = true
-        lbl.translatesAutoresizingMaskIntoConstraints = false
-        win.addSubview(lbl)
-        NSLayoutConstraint.activate([
-            lbl.topAnchor.constraint(equalTo: win.safeAreaLayoutGuide.topAnchor, constant: 4),
-            lbl.centerXAnchor.constraint(equalTo: win.centerXAnchor),
-            lbl.heightAnchor.constraint(equalToConstant: 22),
-            lbl.widthAnchor.constraint(greaterThanOrEqualToConstant: 260)
-        ])
-        self.trialBannerLabel = lbl
-        updateTrialBannerText()
-    }
-
-    @MainActor
-    private func updateTrialBannerText() {
-        let m = remainingTrialSeconds / 60
-        let s = remainingTrialSeconds % 60
-        let timeStr = String(format: "%02d:%02d", m, s)
-        trialBannerLabel?.text = "  Bạn đang chơi bản dùng thử của miaomiaocutene (\(timeStr))  "
-    }
-
-    @MainActor
-    func showTrialExpiredOverlay() {
-        guard !isActivated, let win = keyWindow() else { return }
-        if lockOverlayView != nil { return }
-
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
-        blur.frame = win.bounds
-        blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-
-        let card = UIStackView()
-        card.axis = .vertical
-        card.spacing = 12
-        card.alignment = .fill
-        card.translatesAutoresizingMaskIntoConstraints = false
-        card.backgroundColor = UIColor(red: 0.14, green: 0.08, blue: 0.12, alpha: 0.92)
-        card.layer.cornerRadius = 20
-        card.layer.borderWidth = 1.2
-        card.layer.borderColor = UIColor(red: 1.0, green: 0.65, blue: 0.82, alpha: 0.8).cgColor
-        card.isLayoutMarginsRelativeArrangement = true
-        card.layoutMargins = UIEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
-
-        let title = UILabel()
-        title.text = "Hết 10 phút chơi thử"
-        title.font = .systemFont(ofSize: 20, weight: .bold)
-        title.textColor = UIColor(red: 1.0, green: 0.72, blue: 0.86, alpha: 1.0)
-        title.textAlignment = .center
-
-        let desc = UILabel()
-        desc.text = "Bạn đang chơi bản dùng thử Port by miaomiaocutene.\nNhập Email đã được duyệt để tiếp tục chơi không giới hạn, hoặc nhắn Discord để kích hoạt."
-        desc.font = .systemFont(ofSize: 13)
-        desc.textColor = .white
-        desc.numberOfLines = 0
-        desc.textAlignment = .center
-
-        let tf = UITextField()
-        tf.placeholder = "Nhập email (vd: abcd@gmail.com)"
-        tf.text = self.emailInput
-        tf.keyboardType = .emailAddress
-        tf.autocapitalizationType = .none
-        tf.autocorrectionType = .no
-        tf.borderStyle = .roundedRect
-        tf.backgroundColor = UIColor.white.withAlphaComponent(0.92)
-        tf.textColor = .black
-
-        let errLbl = UILabel()
-        errLbl.font = .systemFont(ofSize: 12, weight: .medium)
-        errLbl.textColor = UIColor(red: 1.0, green: 0.82, blue: 0.45, alpha: 1.0)
-        errLbl.numberOfLines = 0
-        errLbl.textAlignment = .center
-
-        let verifyBtn = UIButton(type: .system)
-        verifyBtn.setTitle("Kích hoạt ngay", for: .normal)
-        verifyBtn.titleLabel?.font = .systemFont(ofSize: 15, weight: .bold)
-        verifyBtn.setTitleColor(.white, for: .normal)
-        verifyBtn.backgroundColor = UIColor(red: 0.90, green: 0.25, blue: 0.56, alpha: 1.0)
-        verifyBtn.layer.cornerRadius = 12
-        verifyBtn.heightAnchor.constraint(equalToConstant: 42).isActive = true
-        verifyBtn.addAction(UIAction { [weak self, weak tf, weak errLbl] _ in
+    private func startSilentCountdown(remainingSeconds: Int) {
+        stopTrialTimer()
+        let deadline = ProcessInfo.processInfo.systemUptime + TimeInterval(remainingSeconds)
+        self.trialDeadlineMono = deadline
+        let t = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            let mail = tf?.text ?? ""
-            errLbl?.text = "Đang kiểm tra..."
-            Task { @MainActor in
-                await self.verify(email: mail, silent: false)
-                errLbl?.text = self.statusMessage
+            if self.isUnlocked {
+                self.stopTrialTimer()
+                return
             }
-        }, for: .touchUpInside)
-
-        let discordBtn = UIButton(type: .system)
-        discordBtn.setTitle("Mở Discord miaomiaocutene", for: .normal)
-        discordBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .semibold)
-        discordBtn.setTitleColor(UIColor(red: 1.0, green: 0.78, blue: 0.90, alpha: 1.0), for: .normal)
-        discordBtn.addAction(UIAction { _ in
-            if let u = URL(string: "https://discord.com/users/893716299014873088") {
-                UIApplication.shared.open(u)
+            if let dl = self.trialDeadlineMono, ProcessInfo.processInfo.systemUptime >= dl {
+                self.triggerTrialExpired()
             }
-        }, for: .touchUpInside)
-
-        card.addArrangedSubview(title)
-        card.addArrangedSubview(desc)
-        card.addArrangedSubview(tf)
-        card.addArrangedSubview(errLbl)
-        card.addArrangedSubview(verifyBtn)
-        card.addArrangedSubview(discordBtn)
-
-        blur.contentView.addSubview(card)
-        NSLayoutConstraint.activate([
-            card.centerXAnchor.constraint(equalTo: blur.contentView.centerXAnchor),
-            card.centerYAnchor.constraint(equalTo: blur.contentView.centerYAnchor),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
-            card.leadingAnchor.constraint(greaterThanOrEqualTo: blur.contentView.leadingAnchor, constant: 20),
-            card.trailingAnchor.constraint(lessThanOrEqualTo: blur.contentView.trailingAnchor, constant: -20)
-        ])
-
-        win.addSubview(blur)
-        self.lockOverlayView = blur
+        }
+        RunLoop.main.add(t, forMode: .common)
+        self.trialTimer = t
     }
 
-    @MainActor
-    func stopTrialAndUnlockUI() {
+    private func stopTrialTimer() {
         trialTimer?.invalidate()
         trialTimer = nil
-        trialBannerLabel?.removeFromSuperview()
-        trialBannerLabel = nil
-        lockOverlayView?.removeFromSuperview()
-        lockOverlayView = nil
+    }
+
+    func triggerTrialExpired() {
+        stopTrialTimer()
+        MiaoKeychain.write("1", for: "trial_expired")
+        DispatchQueue.main.async {
+            self.isTrialExpired = true
+            self.showStartupModal = false
+            self.presentGlobalLockWindow()
+        }
+    }
+
+    /// Phủ 1 UIWindow kính mờ lên trên cùng (chặn 100% cả khi đang trong trận Metal mà không crash luồng game)
+    func presentGlobalLockWindow() {
+        if lockWindow != nil { return }
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            return
+        }
+        let win = UIWindow(windowScene: scene)
+        win.windowLevel = .alert + 10
+        win.backgroundColor = .clear
+        let host = UIHostingController(rootView: MiaoGateModalView(isExpiredMode: true))
+        host.view.backgroundColor = .clear
+        win.rootViewController = host
+        win.makeKeyAndVisible()
+        self.lockWindow = win
+    }
+
+    private func dismissGlobalLockWindow() {
+        lockWindow?.isHidden = true
+        lockWindow?.rootViewController = nil
+        lockWindow = nil
     }
 }
 
-private struct MiaoScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
-}
-
-private struct MiaoCatIcon: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let w = rect.width, h = rect.height
-        p.move(to: CGPoint(x: w * 0.16, y: h * 0.42))
-        p.addLine(to: CGPoint(x: w * 0.22, y: h * 0.12))
-        p.addLine(to: CGPoint(x: w * 0.40, y: h * 0.30))
-        p.addQuadCurve(to: CGPoint(x: w * 0.60, y: h * 0.30), control: CGPoint(x: w * 0.50, y: h * 0.26))
-        p.addLine(to: CGPoint(x: w * 0.78, y: h * 0.12))
-        p.addLine(to: CGPoint(x: w * 0.84, y: h * 0.42))
-        p.addQuadCurve(to: CGPoint(x: w * 0.50, y: h * 0.88), control: CGPoint(x: w * 0.88, y: h * 0.82))
-        p.addQuadCurve(to: CGPoint(x: w * 0.16, y: h * 0.42), control: CGPoint(x: w * 0.12, y: h * 0.82))
-        p.closeSubpath()
-        return p
-    }
-}
-
-private struct MiaoGlassRowBackground: View {
+// MARK: - Icon mèo hồng custom (MiaoCatIcon)
+private struct MiaoCatIcon: View {
+    var size: CGFloat = 18
     var body: some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay(Color(red: 1.0, green: 0.90, blue: 0.95).opacity(0.24))
+        Canvas { ctx, sz in
+            let w = sz.width, h = sz.height
+            var path = Path()
+            path.move(to: CGPoint(x: w * 0.16, y: h * 0.42))
+            path.addLine(to: CGPoint(x: w * 0.22, y: h * 0.12))
+            path.addLine(to: CGPoint(x: w * 0.40, y: h * 0.30))
+            path.addLine(to: CGPoint(x: w * 0.60, y: h * 0.30))
+            path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.12))
+            path.addLine(to: CGPoint(x: w * 0.84, y: h * 0.42))
+            path.addQuadCurve(to: CGPoint(x: w * 0.50, y: h * 0.88), control: CGPoint(x: w * 0.90, y: h * 0.84))
+            path.addQuadCurve(to: CGPoint(x: w * 0.16, y: h * 0.42), control: CGPoint(x: w * 0.10, y: h * 0.84))
+            path.closeSubpath()
+            ctx.fill(path, with: .color(Color(red: 1.0, green: 0.48, blue: 0.74)))
+        }
+        .frame(width: size, height: size)
     }
 }
 
-private struct MiaoFullScreenBackdrop: View {
-    private func loadBackgroundImage() -> UIImage? {
-        for name in ["miao_bg.jpg", "miao_bg.png", "launcher_bg.jpg", "launcher_bg.png"] {
-            let comps = name.split(separator: ".")
-            if comps.count == 2,
-               let path = Bundle.main.path(forResource: String(comps[0]), ofType: String(comps[1])),
-               let img = UIImage(contentsOfFile: path) {
-                return img
+// MARK: - Popup nhập Email (khởi động) & Bảng khóa hết 10 phút (hỗ trợ bàn phím ngang 100%)
+private struct MiaoGateModalView: View {
+    let isExpiredMode: Bool
+    @ObservedObject private var mgr = MiaoSupporterManager.shared
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.52))
+                .ignoresSafeArea()
+                .onTapGesture { miaoDismissKeyboard() }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 12) {
+                    HStack(spacing: 7) {
+                        MiaoCatIcon(size: 20)
+                        Text(isExpiredMode ? "Phiên trải nghiệm đã kết thúc" : "Kích hoạt bản quyền")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundColor(Color(red: 1.0, green: 0.78, blue: 0.90))
+                    }
+
+                    if isExpiredMode {
+                        Text("Bạn đang chơi bản leak vui lòng ủng hộ Dev Miaomiaocutene")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text("Nhập Email đã ủng hộ để mở khóa vĩnh viễn.")
+                            .font(.system(size: 12.5))
+                            .foregroundColor(.white.opacity(0.86))
+                            .multilineTextAlignment(.center)
+                    }
+
+                    TextField("Nhập email (vd: abcd@gmail.com)", text: $mgr.emailInput)
+                        .textFieldStyle(.plain)
+                        .keyboardType(.emailAddress)
+                        .autocorrectionDisabled(true)
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.done)
+                        .onSubmit {
+                            miaoDismissKeyboard()
+                            mgr.verifyEmail(mgr.emailInput)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.14))
+                        .foregroundColor(.white)
+                        .cornerRadius(10)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(Color(red: 1.0, green: 0.65, blue: 0.84).opacity(0.55), lineWidth: 1)
+                        )
+
+                    if !mgr.statusText.isEmpty {
+                        Text(mgr.statusText)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Color(red: 1.0, green: 0.82, blue: 0.45))
+                            .multilineTextAlignment(.center)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button(action: {
+                            miaoDismissKeyboard()
+                            mgr.verifyEmail(mgr.emailInput)
+                        }) {
+                            HStack(spacing: 6) {
+                                if mgr.isChecking {
+                                    ProgressView().tint(.white).scaleEffect(0.8)
+                                }
+                                Text("Kích hoạt")
+                                    .font(.system(size: 14, weight: .bold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(Color(red: 0.90, green: 0.28, blue: 0.58))
+                            .foregroundColor(.white)
+                            .cornerRadius(10)
+                        }
+                        .disabled(mgr.isChecking)
+
+                        if isExpiredMode {
+                            Button(action: {
+                                miaoDismissKeyboard()
+                                UIApplication.shared.open(kMiaoDiscordURL)
+                            }) {
+                                Text("Discord")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                    .background(Color(red: 0.34, green: 0.40, blue: 0.95))
+                                    .foregroundColor(.white)
+                                    .cornerRadius(10)
+                            }
+                        }
+                    }
+
+                    if !isExpiredMode {
+                        Button(action: {
+                            mgr.skipAndStartSilentTrial()
+                        }) {
+                            Text("Bỏ qua")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white.opacity(0.65))
+                                .padding(.top, 2)
+                        }
+                        .disabled(mgr.isChecking)
+                    }
+                }
+                .padding(18)
+                .frame(maxWidth: 380)
+                .background(
+                    RoundedRectangle(cornerRadius: 18)
+                        .fill(Color(red: 0.12, green: 0.06, blue: 0.11).opacity(0.92))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18)
+                                .stroke(Color(red: 1.0, green: 0.68, blue: 0.85).opacity(0.45), lineWidth: 1.2)
+                        )
+                )
+                .padding(.horizontal, 20)
+                .padding(.vertical, 24)
             }
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Xong") { miaoDismissKeyboard() }
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Gắn ảnh nền phủ 100% toàn màn hình (cả cột trái & cột phải) vào tầng UIWindow gốc
+private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView(frame: .zero)
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            Self.installIfNeeded(from: uiView)
+        }
+    }
+
+    private static func loadBgImage() -> UIImage? {
+        for name in ["miao_bg", "miao_bg.jpg", "miao_bg.png"] {
+            if let img = UIImage(named: name) { return img }
+        }
+        if let p = Bundle.main.path(forResource: "miao_bg", ofType: "jpg")
+            ?? Bundle.main.path(forResource: "miao_bg", ofType: "png"),
+           let img = UIImage(contentsOfFile: p) {
+            return img
         }
         return nil
     }
 
-    var body: some View {
-        ZStack {
-            if let uiImg = loadBackgroundImage() {
-                Image(uiImage: uiImg)
-                    .resizable()
-                    .scaledToFill()
-                    .ignoresSafeArea()
-                Color(red: 0.08, green: 0.04, blue: 0.07)
-                    .opacity(0.26)
-                    .ignoresSafeArea()
-                Color(red: 1.0, green: 0.84, blue: 0.92)
-                    .opacity(0.16)
-                    .ignoresSafeArea()
-            } else {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.22, green: 0.12, blue: 0.19),
-                        Color(red: 0.12, green: 0.07, blue: 0.13)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
+    private static func installIfNeeded(from anchor: UIView) {
+        UICollectionView.appearance().backgroundColor = .clear
+        UITableView.appearance().backgroundColor = .clear
+
+        // Làm trong suốt toàn bộ chuỗi superview để ảnh nền tầng dưới lộ rõ cả 2 cột
+        var cur: UIView? = anchor
+        while let v = cur {
+            if v.tag != 99123 {
+                v.backgroundColor = .clear
             }
+            cur = v.superview
         }
+
+        guard let win = anchor.window ?? UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow }) else { return }
+
+        let targetHost = win.rootViewController?.view ?? win
+        targetHost.backgroundColor = .clear
+
+        if let existing = targetHost.viewWithTag(99123) {
+            existing.frame = targetHost.bounds
+            targetHost.sendSubviewToBack(existing)
+            return
+        }
+
+        guard let img = loadBgImage() else { return }
+        let container = UIView(frame: targetHost.bounds)
+        container.tag = 99123
+        container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.isUserInteractionEnabled = false
+        container.clipsToBounds = true
+
+        let iv = UIImageView(frame: container.bounds)
+        iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        iv.image = img
+        iv.contentMode = .scaleAspectFill
+        iv.clipsToBounds = true
+        container.addSubview(iv)
+
+        let dim = UIView(frame: container.bounds)
+        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.32)
+        container.addSubview(dim)
+
+        targetHost.insertSubview(container, at: 0)
     }
 }
 
-private struct MiaoFloatingCreditHeader: View {
-    let scrolled: Bool
-    private let discordURL = URL(string: "https://discord.com/users/893716299014873088")!
-
+// MARK: - Nền kính mờ thống nhất cho từng dòng trong List
+private struct MiaoGlassRowBackground: View {
     var body: some View {
-        Link(destination: discordURL) {
-            HStack(spacing: 8) {
-                MiaoCatIcon()
-                    .fill(Color(red: 0.95, green: 0.30, blue: 0.60))
-                    .frame(width: scrolled ? 16 : 20, height: scrolled ? 16 : 20)
-                Text("Port by miaomiaocutene")
-                    .font(scrolled ? .footnote.weight(.bold) : .headline.weight(.bold))
-                    .foregroundColor(Color(red: 0.98, green: 0.88, blue: 0.94))
-                    .lineLimit(1)
-            }
-            .padding(.vertical, scrolled ? 6 : 9)
-            .padding(.horizontal, 18)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .fill(Color(red: 0.85, green: 0.22, blue: 0.52).opacity(scrolled ? 0.28 : 0.45))
-                    )
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .stroke(Color.white.opacity(scrolled ? 0.35 : 0.60), lineWidth: 1.0)
-            )
-            .shadow(color: Color.black.opacity(scrolled ? 0.10 : 0.22), radius: 8, y: 3)
-        }
-        .buttonStyle(.plain)
-        .opacity(scrolled ? 0.58 : 1.0)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
-        .animation(.easeInOut(duration: 0.20), value: scrolled)
-    }
-}
-
-private enum MiaoFileHelper {
-    static func docsURL() -> URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    }
-
-    static func romfsStatus() -> (found: Bool, label: String) {
-        let fm = FileManager.default
-        let docs = docsURL()
-        if let items = try? fm.contentsOfDirectory(at: docs, includingPropertiesForKeys: [.fileSizeKey]) {
-            for item in items where item.lastPathComponent.lowercased() == "romfs.img" {
-                let sz = (try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                let gb = Double(sz) / 1_073_741_824.0
-                return (true, String(format: "Đã nhận dữ liệu game (%.1f GB)", gb))
-            }
-        }
-        return (false, "Chưa thấy romfs.img trong thư mục Documents")
-    }
-
-    static func resetSaveFolder() -> String {
-        let fm = FileManager.default
-        let docs = docsURL()
-        for name in ["save", "save.work"] {
-            let p = docs.appendingPathComponent(name)
-            if fm.fileExists(atPath: p.path) {
-                try? fm.removeItem(at: p)
-            }
-        }
-        return "Đã xóa sạch Save cũ! Bấm Chơi ngay để game tự tạo Save mới."
-    }
-
-    static func installSquadManual() -> String {
-        let fm = FileManager.default
-        guard let src = Bundle.main.url(forResource: "miao_default_save", withExtension: nil)
-                ?? Bundle.main.resourceURL?.appendingPathComponent("miao_default_save"),
-              fm.fileExists(atPath: src.path) else {
-            return "Chưa nhúng gói Squad chuyển nhượng trong bản IPA này."
-        }
-        let dst = docsURL().appendingPathComponent("save", isDirectory: true)
-        do {
-            try fm.createDirectory(at: dst, withIntermediateDirectories: true)
-            let items = try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil)
-            for item in items {
-                let target = dst.appendingPathComponent(item.lastPathComponent)
-                if fm.fileExists(atPath: target.path) { try? fm.removeItem(at: target) }
-                try fm.copyItem(at: item, to: target)
-            }
-            return "Đã chép Squad chuyển nhượng! Vào game → Cài đặt → Hồ sơ → Load Squads."
-        } catch {
-            return "Không thể chép Squad: \(error.localizedDescription)"
-        }
-    }
-}
-
-private struct MiaoTopToolsSection: View {
-    @ObservedObject private var auth = MiaoSupporterManager.shared
-    @State private var saveNotice: String = ""
-    @State private var confirmResetSave: Bool = false
-
-    var body: some View {
-        // 1) Khung kích hoạt Email Supabase (nhập trước khi chơi + nút nhỏ Bỏ qua)
-        if auth.isConfigured {
-            Section {
-                if auth.isActivated {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundColor(.green)
-                        Text("Đã kích hoạt: \(auth.activatedEmail)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.primary)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "envelope.badge.shield.half.filled")
-                                .foregroundColor(Color(red: 0.92, green: 0.28, blue: 0.58))
-                            Text("Kích hoạt bản quyền (Email)")
-                                .font(.subheadline.weight(.bold))
-                        }
-                        HStack(spacing: 8) {
-                            TextField("Nhập email (vd: abcd@gmail.com)", text: $auth.emailInput)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled(true)
-                                .keyboardType(.emailAddress)
-                                .textFieldStyle(.roundedBorder)
-                            Button(auth.isBusy ? "..." : "Kích hoạt") {
-                                Task { await auth.verify(email: auth.emailInput) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color(red: 0.88, green: 0.24, blue: 0.55))
-                            .disabled(auth.isBusy)
-                        }
-                        HStack {
-                            if !auth.statusMessage.isEmpty {
-                                Text(auth.statusMessage)
-                                    .font(.caption)
-                                    .foregroundColor(.orange)
-                            }
-                            Spacer()
-                            Button("Bỏ qua (Chơi thử 10 phút)") {
-                                auth.beginTrialIfNeeded()
-                            }
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-            .listRowBackground(MiaoGlassRowBackground())
-        }
-
-        // 2) Trạng thái romfs.img + Quản lý Save an toàn
-        Section {
-            let st = MiaoFileHelper.romfsStatus()
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(st.found ? Color.green : Color.red)
-                    .frame(width: 9, height: 9)
-                Text(st.label)
-                    .font(.footnote.weight(.medium))
-            }
-
-            HStack(spacing: 12) {
-                Button {
-                    saveNotice = MiaoFileHelper.installSquadManual()
-                } label: {
-                    Label("Cài Squad", systemImage: "arrow.down.doc.fill")
-                        .font(.footnote.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-                .tint(Color(red: 0.90, green: 0.26, blue: 0.56))
-
-                Button(role: .destructive) {
-                    confirmResetSave = true
-                } label: {
-                    Label("Đặt lại Save", systemImage: "trash")
-                        .font(.footnote.weight(.semibold))
-                }
-                .buttonStyle(.bordered)
-            }
-
-            if !saveNotice.isEmpty {
-                Text(saveNotice)
-                    .font(.caption)
-                    .foregroundColor(Color(red: 0.98, green: 0.78, blue: 0.88))
-            }
-        }
-        .listRowBackground(MiaoGlassRowBackground())
-        .alert("Xóa toàn bộ Save cũ?", isPresented: $confirmResetSave) {
-            Button("Hủy", role: .cancel) {}
-            Button("Xóa Save", role: .destructive) {
-                saveNotice = MiaoFileHelper.resetSaveFolder()
-            }
-        } message: {
-            Text("Dùng khi game bị crash lúc vừa vào menu do file save lỗi.")
-        }
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(Color(red: 1.0, green: 0.72, blue: 0.86).opacity(0.11))
     }
 }
 
 private struct MiaoListGlassModifier: ViewModifier {
-    @State private var isScrolled: Bool = false
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content
+                .scrollContentBackground(.hidden)
+                .background(Color.clear)
+        } else {
+            content.background(Color.clear)
+        }
+    }
+}
+
+// MARK: - Bọc gốc toàn màn hình Launcher: Ảnh nền full-screen + Badge credit + Popup khóa Email
+private struct MiaoRootBackdropModifier: ViewModifier {
+    @ObservedObject private var mgr = MiaoSupporterManager.shared
 
     func body(content: Content) -> some View {
-        Group {
-            if #available(iOS 16.0, *) {
-                content
-                    .scrollContentBackground(.hidden)
-                    .background(Color.clear)
-                    .safeAreaInset(edge: .top, spacing: 6) {
-                        MiaoFloatingCreditHeader(scrolled: isScrolled)
+        ZStack {
+            MiaoWindowBackdropInstaller()
+                .frame(width: 0, height: 0)
+
+            content
+                .disabled(mgr.showStartupModal || (mgr.isTrialExpired && !mgr.isUnlocked))
+
+            // Badge thương hiệu nổi gọn ở góc trên bên phải, không đè chữ
+            VStack {
+                HStack {
+                    Spacer()
+                    Button(action: { UIApplication.shared.open(kMiaoDiscordURL) }) {
+                        HStack(spacing: 6) {
+                            MiaoCatIcon(size: 15)
+                            Text("Port by miaomiaocutene")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(
+                            Capsule().stroke(Color(red: 1.0, green: 0.70, blue: 0.86).opacity(0.55), lineWidth: 0.9)
+                        )
                     }
-            } else {
-                content
-                    .background(Color.clear)
-                    .safeAreaInset(edge: .top, spacing: 6) {
-                        MiaoFloatingCreditHeader(scrolled: isScrolled)
-                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 8)
+                    .padding(.trailing, 14)
+                }
+                Spacer()
+            }
+            .allowsHitTesting(!mgr.showStartupModal && !(mgr.isTrialExpired && !mgr.isUnlocked))
+
+            if mgr.isTrialExpired && !mgr.isUnlocked {
+                MiaoGateModalView(isExpiredMode: true)
+                    .transition(.opacity)
+                    .zIndex(999)
+            } else if mgr.showStartupModal && !mgr.isUnlocked {
+                MiaoGateModalView(isExpiredMode: false)
+                    .transition(.opacity)
+                    .zIndex(998)
             }
         }
-        .onPreferenceChange(MiaoScrollOffsetKey.self) { val in
-            let nowScrolled = val < 40
-            if nowScrolled != isScrolled {
-                isScrolled = nowScrolled
+        .onAppear {
+            if mgr.isTrialExpired && !mgr.isUnlocked {
+                mgr.presentGlobalLockWindow()
             }
         }
     }
 }
 
-private struct MiaoRootBackdropModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        ZStack {
-            MiaoFullScreenBackdrop()
-            content
-                .background(Color.clear)
+// MARK: - Section công cụ đầu danh sách: Preset 1 chạm + Trạng thái RomFS + Save an toàn
+private struct MiaoTopToolsSection: View {
+    @ObservedObject private var mgr = MiaoSupporterManager.shared
+    @ObservedObject private var presetState = MiaoPresetState.shared
+    @State private var showResetConfirm = false
+    @State private var saveNotice: String = ""
+
+    private var romfsExists: Bool {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return false }
+        let fm = FileManager.default
+        return fm.fileExists(atPath: docs.appendingPathComponent("romfs.img").path)
+            || fm.fileExists(atPath: docs.appendingPathComponent("RomFS.img").path)
+    }
+
+    private func resetSaveFolder() {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let fm = FileManager.default
+        for name in ["save", "save.work"] {
+            let p = docs.appendingPathComponent(name)
+            try? fm.removeItem(at: p)
         }
-        .onDisappear {
-            // Khi rời Launcher vào game: nếu chưa kích hoạt Supabase thì bật bộ đếm chơi thử 10 phút
-            Task { @MainActor in
-                MiaoSupporterManager.shared.beginTrialIfNeeded()
+        saveNotice = "Đã xóa Save cũ — vào game sẽ tạo lại sạch sẽ."
+    }
+
+    private func installBundledSquad() {
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
+              let bundled = Bundle.main.url(forResource: "miao_squad", withExtension: nil) else {
+            saveNotice = "Bản build này không đính kèm gói Squad."
+            return
+        }
+        let dest = docs.appendingPathComponent("save")
+        let fm = FileManager.default
+        try? fm.removeItem(at: dest)
+        do {
+            try fm.copyItem(at: bundled, to: dest)
+            saveNotice = "Đã cài Squad thành công!"
+        } catch {
+            saveNotice = "Lỗi cài Squad: \(error.localizedDescription)"
+        }
+    }
+
+    var body: some View {
+        Section {
+            // 1. Cấu hình nhanh theo dòng máy (tự đồng bộ + khóa mờ mục bên dưới)
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Cấu hình nhanh theo dòng máy", selection: $presetState.preset) {
+                    Text("Tùy chỉnh thủ công").tag(0)
+                    Text("Máy cũ / Mát máy (13P–14PM)").tag(1)
+                    Text("Cân bằng (15P / iPad M1–M2)").tag(2)
+                    Text("Đồ họa cao (16P+ / iPad M3–M4)").tag(3)
+                }
+                .font(.system(size: 14, weight: .semibold))
+                Text(presetState.summaryText)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(presetState.isLocked ? Color(red: 1.0, green: 0.78, blue: 0.90) : .secondary)
+            }
+
+            // 2. Trạng thái bản quyền & romfs.img gọn trên 1 hàng
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(romfsExists ? Color.green : Color.red)
+                    .frame(width: 8, height: 8)
+                Text(romfsExists ? "Đã nhận romfs.img" : "Chưa thấy romfs.img trong Documents")
+                    .font(.system(size: 12.5))
+                Spacer()
+                if mgr.isUnlocked {
+                    Text("Đã kích hoạt")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.green)
+                } else {
+                    Button("Nhập Email") {
+                        mgr.showStartupModal = true
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(Color(red: 1.0, green: 0.65, blue: 0.85))
+                }
+            }
+
+            // 3. Quản lý Save thủ công an toàn
+            HStack(spacing: 12) {
+                Button("Cài Squad") { installBundledSquad() }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.cyan)
+                Spacer()
+                Button("Đặt lại Save") { showResetConfirm = true }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.orange)
+            }
+
+            if !saveNotice.isEmpty {
+                Text(saveNotice)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Color(red: 1.0, green: 0.85, blue: 0.55))
             }
         }
+        .listRowBackground(MiaoGlassRowBackground())
+        .alert("Đặt lại dữ liệu Save?", isPresented: $showResetConfirm) {
+            Button("Hủy", role: .cancel) {}
+            Button("Xóa Save", role: .destructive) { resetSaveFolder() }
+        } message: {
+            Text("Thao tác này sẽ xóa thư mục Documents/save để khắc phục lỗi kẹt hoặc văng game khi tải save.")
+        }
+    }
+}
+
+private struct MiaoPresetLockModifier: ViewModifier {
+    @ObservedObject private var presetState = MiaoPresetState.shared
+    func body(content: Content) -> some View {
+        content
+            .disabled(presetState.isLocked)
+            .opacity(presetState.isLocked ? 0.42 : 1.0)
     }
 }
 '''
 
 
-def find_matching_brace(text: str, open_brace_idx: int) -> int:
-    depth = 0
-    i = open_brace_idx
-    in_str = False
-    while i < len(text):
-        ch = text[i]
-        if ch == '"' and (i == 0 or text[i - 1] != "\\"):
-            in_str = not in_str
-        elif not in_str:
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    return i
-        i += 1
-    return -1
-
-
 def patch_launcher_swift(engine_dir: Path) -> None:
     candidates = [
         engine_dir / "dm/ios/Sources/Launcher.swift",
-        engine_dir / "src/dm/ios/Sources/Launcher.swift",
+        engine_dir / "dm/app/ios/Launcher.swift",
     ]
     target = next((p for p in candidates if p.is_file()), None)
     if not target:
@@ -1053,20 +1168,20 @@ def patch_launcher_swift(engine_dir: Path) -> None:
 
     orig = target.read_text(encoding="utf-8")
     if "MiaoRootBackdropModifier" in orig:
-        print(f"[LAUNCHER] {target} đã được vá v2 trước đó.")
+        print(f"[LAUNCHER] {target} đã được vá v2.1 trước đó.")
         return
 
     src = orig
 
-    # 1) Việt hóa các nhãn cứng thường gặp trên cột trái của Launcher
+    # 1) Việt hóa các nhãn cứng trên cột trái của Launcher và ép nền trong suốt
     src = src.replace('Text("Play")', 'Text("Chơi ngay")')
     src = src.replace('Button("Play"', 'Button("Chơi ngay"')
     src = src.replace('"Version ', '"Phiên bản ')
-    src = src.replace('Color.black', 'Color.clear')
-    src = src.replace('Color(.systemBackground)', 'Color.clear')
-    src = src.replace('Color(.systemGroupedBackground)', 'Color.clear')
+    src = src.replace("Color.black", "Color.clear")
+    src = src.replace("Color(.systemBackground)", "Color.clear")
+    src = src.replace("Color(.systemGroupedBackground)", "Color.clear")
 
-    # 2) Gắn nền kính mờ vào TẤT CẢ các Section bên trong List/Form để hết ô đen đặc
+    # 2) Gắn nền kính mờ + khóa Preset (MiaoPresetLockModifier) vào các Section bên trong List/Form
     patched_list = None
     for kind, pat in [
         ("form", r"Form\s*\{"),
@@ -1083,7 +1198,6 @@ def patch_launcher_swift(engine_dir: Path) -> None:
 
         inner = src[m.end() : close_idx]
         if kind in ("form", "list"):
-            # Gắn .listRowBackground(MiaoGlassRowBackground()) vào cuối mỗi Section { ... }
             out_inner = []
             pos = 0
             for sm in re.finditer(r"Section\s*(?:\([^)]*\))?\s*\{", inner):
@@ -1093,7 +1207,7 @@ def patch_launcher_swift(engine_dir: Path) -> None:
                 s_close = find_matching_brace(inner, s_open)
                 if s_close == -1:
                     continue
-                # Nuốt luôn các trailing closure header: { ... } / footer: { ... } của Section trước khi gắn modifier
+                # Nuốt luôn trailing closure header: { ... } / footer: { ... } trước khi gắn modifier
                 while True:
                     m_trail = re.match(r"\s*(?:header|footer)\s*:\s*\{", inner[s_close + 1 :])
                     if not m_trail:
@@ -1104,29 +1218,17 @@ def patch_launcher_swift(engine_dir: Path) -> None:
                         break
                     s_close = t_close
                 out_inner.append(inner[pos : s_close + 1])
-                out_inner.append("\n            .listRowBackground(MiaoGlassRowBackground())")
+                out_inner.append(
+                    "\n            .listRowBackground(MiaoGlassRowBackground())"
+                    "\n            .modifier(MiaoPresetLockModifier())"
+                )
                 pos = s_close + 1
             out_inner.append(inner[pos:])
             inner_glass = "".join(out_inner)
 
-            top_inject = (
-                "\n            Color.clear\n"
-                "                .frame(height: 1)\n"
-                "                .listRowBackground(Color.clear)\n"
-                "                .listRowInsets(EdgeInsets())\n"
-                "                .background(\n"
-                "                    GeometryReader { geo in\n"
-                "                        Color.clear.preference(\n"
-                "                            key: MiaoScrollOffsetKey.self,\n"
-                "                            value: geo.frame(in: .global).minY\n"
-                "                        )\n"
-                "                    }\n"
-                "                )\n"
-                "            MiaoTopToolsSection()\n"
-            )
             patched_list = (
                 src[: m.end()]
-                + top_inject
+                + "\n            MiaoTopToolsSection()\n"
                 + inner_glass
                 + src[close_idx : close_idx + 1]
                 + "\n        .modifier(MiaoListGlassModifier())"
@@ -1141,33 +1243,45 @@ def patch_launcher_swift(engine_dir: Path) -> None:
                 + "\n        .modifier(MiaoListGlassModifier())"
                 + src[close_idx + 1 :]
             )
-        print(f"[LAUNCHER] Đã tiêm 100% kính mờ + Supabase Gate vào {kind} của {target}")
+        print(f"[LAUNCHER] Đã tiêm Glass UI v2.1 + Preset Lock + Supabase Modal vào {kind} của {target}")
         break
 
     if not patched_list:
         raise RuntimeError("Không tìm thấy Form/List/VStack trong Launcher.swift!")
 
-    # 3) Phủ ảnh nền toàn màn hình lên root container (HStack / NavigationView / body) để cả cột trái cũng hiện ảnh nền
-    body_m = re.search(r"var\s+body\s*:\s*some\s+View\s*\{", patched_list)
-    if body_m:
-        b_open = body_m.end() - 1
+    # 3) Tìm đúng var body: some View { ... } bao trọn MiaoTopToolsSection() (tránh bọc nhầm subview khác!)
+    tools_idx = patched_list.find("MiaoTopToolsSection()")
+    target_body = None
+    for bm in re.finditer(r"var\s+body\s*:\s*some\s+View\s*\{", patched_list):
+        b_open = bm.end() - 1
         b_close = find_matching_brace(patched_list, b_open)
-        if b_close != -1:
-            body_inner = patched_list[b_open + 1 : b_close]
-            wrapped_body = (
-                "\n        Group {\n"
-                + body_inner
-                + "\n        }\n"
-                "        .modifier(MiaoRootBackdropModifier())\n"
-            )
-            patched_list = patched_list[: b_open + 1] + wrapped_body + patched_list[b_close:]
-            print("[LAUNCHER] Đã bọc toàn bộ body bằng MiaoRootBackdropModifier (phủ cả cột trái & phải).")
+        if b_close != -1 and b_open < tools_idx < b_close:
+            target_body = (b_open, b_close)
+            break
+    if not target_body:
+        bm = re.search(r"var\s+body\s*:\s*some\s+View\s*\{", patched_list)
+        if bm:
+            b_open = bm.end() - 1
+            b_close = find_matching_brace(patched_list, b_open)
+            if b_close != -1:
+                target_body = (b_open, b_close)
+    if target_body:
+        b_open, b_close = target_body
+        body_inner = patched_list[b_open + 1 : b_close]
+        wrapped_body = (
+            "\n        Group {\n"
+            + body_inner
+            + "\n        }\n"
+            "        .modifier(MiaoRootBackdropModifier())\n"
+        )
+        patched_list = patched_list[: b_open + 1] + wrapped_body + patched_list[b_close:]
+        print("[LAUNCHER] Đã bọc đúng root LauncherView body bằng MiaoRootBackdropModifier (ảnh nền phủ toàn màn hình).")
 
     header_add = ""
     if "import UIKit" not in patched_list:
         header_add = "import UIKit\n"
 
-    final_swift = header_add + patched_list + "\n" + SWIFT_MIAO_V2
+    final_swift = header_add + patched_list + "\n" + SWIFT_MIAO_V21
 
     backup = target.with_suffix(".swift.bak")
     shutil.copy2(target, backup)
@@ -1183,12 +1297,7 @@ def patch_launcher_swift(engine_dir: Path) -> None:
     backup.unlink(missing_ok=True)
 
 
-
 def patch_disable_auto_save(engine_dir: Path) -> None:
-    """
-    Tắt tự động bung save (autoInstallIfEmpty) khi mới vào game để tránh lỗi crash 0x764824c63c
-    trên iPhone 15 Pro / bản update mới; người dùng vẫn có thể bấm nút 'Cài Squad' thủ công.
-    """
     ios_src = engine_dir / "dm/ios/Sources"
     if not ios_src.is_dir():
         return
@@ -1199,7 +1308,7 @@ def patch_disable_auto_save(engine_dir: Path) -> None:
             continue
         new_txt = re.sub(
             r"(func\s+autoInstallIfEmpty\s*\([^)]*\)\s*\{)",
-            r"\1\n        return // MIAO_DISABLE_AUTOSAVE: tránh crash save khi khởi động",
+            r"\1\n        return // MIAO_DISABLE_AUTOSAVE",
             txt,
         )
         new_txt = re.sub(
@@ -1217,7 +1326,7 @@ def patch_disable_auto_save(engine_dir: Path) -> None:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Đại tu Glass Launcher v2 + Supabase Email + 10-Min Trial")
+    ap = argparse.ArgumentParser(description="Đại tu Glass Launcher v2.1 + Supabase Silent 10-Min Lock")
     ap.add_argument("--engine-dir", type=Path, required=True, help="Thư mục engine nxnative")
     args = ap.parse_args()
     engine_dir = args.engine_dir.resolve()
