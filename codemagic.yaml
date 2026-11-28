@@ -10,7 +10,7 @@ workflows:
         # Ngôn ngữ mặc định trong game ("en" để khớp gói Việt hóa 1.8d.310c)
         GAME_LANG: "en"
         # Đặt "1" nếu cậu đã có romfs.img 31.73 GB cũ trên máy và chỉ muốn upload mỗi file .ipa (~150 MB)
-        SKIP_ROMFS_UPLOAD: "0"
+        SKIP_ROMFS_UPLOAD: "1"
       xcode: 27.0
     scripts:
       - name: 1. Free Disk Space (Target > 190 GB)
