@@ -183,9 +183,9 @@ workflows:
               python3 /tmp/gf_dl.py "$url" "$out_dir" || \
                 (cd "$CM_BUILD_DIR/gf_dl" && env -u GF_TOKEN GF_DOWNLOAD_DIR="$out_dir" uv run gofile-downloader.py "$url")
             elif [[ "$url" == *"drive.google.com/drive/folders/"* ]]; then
-              gdown --folder "$url" -O "$out_dir/"
+              gdown --folder --continue --retries 5 "$url" -O "$out_dir/"
             elif [[ "$url" == *"drive.google.com"* ]]; then
-              gdown --fuzzy "$url" -O "$out_dir/"
+              gdown --continue --retries 5 "$url" -O "$out_dir/"
             else
               local fname
               fname=$(basename "${url%%\?*}")
