@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """
-miao_launcher.py (v2.2) — Bản hoàn thiện sạch lỗi cho EA SPORTS FC 27 iOS:
-  1. Ảnh nền CHỈ hiện ở Launcher và tự động GỠ SẠCH (removeFromSuperview) khi bấm Chơi ngay
-     vào game (không bao giờ lọt ảnh nền ra 2 viền đen màn hình game nữa).
-  2. Popup Email khởi động & Bảng khóa hết 10 phút hiển thị bằng UIWindow riêng ở chính giữa
-     toàn màn hình (không bị nhốt vào 1 ô bên cột phải, phủ luôn cả nút Chơi ngay), hỗ trợ
-     đổi / xóa Email qua nút Email ngay đầu trang.
-  3. Badge "Port by miaomiaocutene" đặt gọn ở đầu MiaoTopToolsSection — tuyệt đối không đè chữ
-     lên bất kỳ dòng cài đặt hay dòng nhắc romfs.img nào.
-  4. Preset 1/2/3 an toàn 100% (không đen màn 3D) và KHÔNG khóa nhầm Performance HUD, Reset hay
-     Cloud saves (chỉ khóa mờ đúng các nhóm cài đặt đồ họa/hiển thị).
-  5. Tích hợp sẵn bảng Mapping tay cầm tùy thích (DM_PAD_MAP: đảo A<->B 1 chạm + gán riêng từng
-     nút A/B/X/Y/L/R/ZL/ZR, tương thích trực tiếp với patch ios-apply-controller-button-mappings
-     có sẵn của NX2Apple).
+miao_launcher.py (v2.3 — Final) cho EA SPORTS FC 27 iOS:
+  1. Ảnh nền Launcher phủ kín 100% (duyệt trong suốt cả UISplitViewController / UINavigationController
+     của Launcher) và TỰ GỠ SẠCH khi bấm Chơi ngay vào game (2 viền màn hình game đen tuyền).
+  2. Sửa dứt điểm lỗi "Tùy chỉnh thủ công" bị khóa "Set by an env file": khi chọn Preset = 0,
+     tự động XÓA sạch 6 biến Preset khỏi Documents/env.txt.
+  3. Sửa dứt điểm lỗi "Mapping tay cầm" bị tự đóng lần bấm đầu: mở bằng UIWindow độc lập thay vì
+     .sheet bên trong List.
+  4. Bổ sung trình "Kéo thả nút cảm ứng" (MiaoTouchArrangeView) toàn màn hình ngay trong Launcher:
+     kéo thả tự do 10 cụm nút (ZL, L, Stick, D-Pad, ZR, R, X, Y, A, B), lưu vào DM_MIAO_TOUCH_POS
+     trong Documents/env.txt để hook C trong DmPadGeometry.h (miao_touch.py) áp dụng trực tiếp cho
+     cả vẽ nút lẫn vùng bấm cảm ứng thật trong game!
+  5. Giữ nguyên cổng Email Supabase (tự lưu email mới + Xóa Email + 10 phút ngầm khóa cứng bằng
+     UIWindow toàn màn hình) và Preset an toàn không gây đen màn 3D.
 """
 
 import argparse
@@ -261,10 +261,6 @@ def patch_settings_tsv(engine_dir: Path) -> None:
 
 
 def patch_main_m_presets(engine_dir: Path) -> None:
-    """
-    Áp đặt Preset an toàn v2.2 (không ép DM_NVN_TEX_MIP_SKIP=1 / DM_PSO_MTL4=0 gây đen màn 3D)
-    và đồng bộ DM_PAD_MAP nếu người dùng đã cấu hình mapping tay cầm.
-    """
     main_m = engine_dir / "dm/ios/Sources/main.m"
     if not main_m.is_file():
         return
@@ -273,7 +269,7 @@ def patch_main_m_presets(engine_dir: Path) -> None:
         return
 
     hook_lines = [
-        "// MIAO_PRESET_HOOK (v2.2 — an toàn 100%, không gây đen màn 3D)",
+        "// MIAO_PRESET_HOOK (v2.3 — an toàn 100%, không gây đen màn 3D)",
         "const char *_miao_p = getenv(\"DM_MIAO_PRESET\");",
         "if (_miao_p && strcmp(_miao_p, \"1\") == 0) {",
         "    setenv(\"DM_OPMODE\", \"0\", 1);",
@@ -307,7 +303,7 @@ def patch_main_m_presets(engine_dir: Path) -> None:
     if m_def:
         body = "\n" + "\n".join("    " + ln for ln in hook_lines) + "\n"
         main_m.write_text(src[: m_def.end()] + body + src[m_def.end() :], encoding="utf-8")
-        print(f"[LAUNCHER] Đã thêm xử lý Preset an toàn v2.2 vào đầu thân hàm trong {main_m}.")
+        print(f"[LAUNCHER] Đã thêm xử lý Preset an toàn v2.3 vào đầu thân hàm trong {main_m}.")
         return
 
     m_call = re.search(
@@ -319,15 +315,15 @@ def patch_main_m_presets(engine_dir: Path) -> None:
         indent = m_call.group(1)
         body = "\n".join(indent + ln for ln in hook_lines) + "\n"
         main_m.write_text(src[: m_call.start()] + body + src[m_call.start() :], encoding="utf-8")
-        print(f"[LAUNCHER] Đã thêm xử lý Preset an toàn v2.2 trước lời gọi hàm trong {main_m}.")
+        print(f"[LAUNCHER] Đã thêm xử lý Preset an toàn v2.3 trước lời gọi hàm trong {main_m}.")
         return
 
     print(f"[LAUNCHER] Không thấy vị trí thân hàm an toàn trong {main_m} — bỏ qua.")
 
 
-SWIFT_MIAO_V22 = r'''
+SWIFT_MIAO_V23 = r'''
 // ============================================================================
-// === MIAO GLASS LAUNCHER v2.2 — FULL-SCREEN MODAL + CLEAN BG + PAD REMAP ===
+// === MIAO GLASS LAUNCHER v2.3 — REAL BG + ENV CLEANUP + TOUCH ARRANGE + PAD
 // ============================================================================
 import Security
 
@@ -371,7 +367,43 @@ private func miaoMergeIntoEnvTxt(_ updates: [String: String], removeKeys: Set<St
     for (k, v) in updates where !seen.contains(k) {
         out.append("\(k)=\(v)")
     }
-    try? (out.joined(separator: "\n") + "\n").write(to: envURL, atomically: true, encoding: .utf8)
+    if out.isEmpty {
+        try? FileManager.default.removeItem(at: envURL)
+    } else {
+        try? (out.joined(separator: "\n") + "\n").write(to: envURL, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Trình mở cửa sổ nổi độc lập (UIWindow) — không bao giờ bị SwiftUI List reset đóng nhầm!
+private final class MiaoToolWindowPresenter {
+    static let shared = MiaoToolWindowPresenter()
+    private var toolWindow: UIWindow?
+
+    func present<V: View>(_ rootView: V) {
+        DispatchQueue.main.async {
+            self.dismiss()
+            guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+                return
+            }
+            let win = UIWindow(windowScene: scene)
+            win.windowLevel = .alert + 5
+            win.backgroundColor = .clear
+            let host = UIHostingController(rootView: rootView)
+            host.view.backgroundColor = .clear
+            win.rootViewController = host
+            win.makeKeyAndVisible()
+            self.toolWindow = win
+        }
+    }
+
+    func dismiss() {
+        toolWindow?.isHidden = true
+        toolWindow?.rootViewController = nil
+        toolWindow = nil
+    }
 }
 
 // MARK: - Keychain bền vững
@@ -429,10 +461,18 @@ private enum MiaoKeychain {
     }
 }
 
-// MARK: - Preset cấu hình nhanh (chỉ khóa phần đồ họa, không khóa Performance HUD / Reset / Save)
+// MARK: - Preset cấu hình nhanh (tự XÓA sạch khỏi env.txt khi chọn 0 = Tùy chỉnh thủ công!)
 private final class MiaoPresetState: ObservableObject {
     static let shared = MiaoPresetState()
     private let key = "DM_MIAO_PRESET"
+    private static let managedKeys: Set<String> = [
+        "DM_MIAO_PRESET",
+        "DM_OPMODE",
+        "DM_FPS_TARGET",
+        "DM_PRESENT_UPSCALE",
+        "DM_NVN_ANISO",
+        "DM_GUEST_FILE",
+    ]
 
     @Published var preset: Int {
         didSet {
@@ -448,7 +488,7 @@ private final class MiaoPresetState: ObservableObject {
         case 1: return "720p · 30 fps · MetalFX · Aniso Tắt (đang khóa mục đồ họa)"
         case 2: return "720p · 60 fps · MetalFX · Aniso 16x (đang khóa mục đồ họa)"
         case 3: return "1080p · 60 fps · MetalFX · Aniso 16x (đang khóa mục đồ họa)"
-        default: return "Tự do chỉnh từng thông số bên dưới"
+        default: return "Tự do chỉnh từng thông số bên dưới (đã mở khóa env.txt)"
         }
     }
 
@@ -458,13 +498,19 @@ private final class MiaoPresetState: ObservableObject {
         } else {
             self.preset = 0
         }
-        if self.preset != 0 {
-            applyPresetToEnv(self.preset)
-        }
+        applyPresetToEnv(self.preset)
     }
 
     private func applyPresetToEnv(_ mode: Int) {
-        setenv("DM_MIAO_PRESET", String(mode), 1)
+        if mode == 0 {
+            // XÓA sạch toàn bộ biến Preset khỏi env.txt & môi trường để hết khóa "Set by an env file"!
+            for k in Self.managedKeys {
+                unsetenv(k)
+            }
+            miaoMergeIntoEnvTxt([:], removeKeys: Self.managedKeys)
+            return
+        }
+
         let updates: [String: String]
         switch mode {
         case 1:
@@ -493,7 +539,7 @@ private final class MiaoPresetState: ObservableObject {
                 "DM_NVN_ANISO": "16",
             ]
         default:
-            updates = ["DM_MIAO_PRESET": "0"]
+            return
         }
 
         for (k, v) in updates {
@@ -504,7 +550,7 @@ private final class MiaoPresetState: ObservableObject {
     }
 }
 
-// MARK: - Mapping tay cầm vật lý (DM_PAD_MAP — tương thích trực tiếp với DmGamepad.m của NX2Apple)
+// MARK: - Mapping tay cầm vật lý (DM_PAD_MAP)
 private final class MiaoPadMapState: ObservableObject {
     static let shared = MiaoPadMapState()
     static let buttons = ["A", "B", "X", "Y", "L", "R", "ZL", "ZR"]
@@ -521,9 +567,7 @@ private final class MiaoPadMapState: ObservableObject {
         persistAndExport()
     }
 
-    var isSwapAB: Bool {
-        mapping["A"] == "B" && mapping["B"] == "A"
-    }
+    var isSwapAB: Bool { mapping["A"] == "B" && mapping["B"] == "A" }
 
     func toggleSwapAB() {
         var next = mapping
@@ -537,23 +581,16 @@ private final class MiaoPadMapState: ObservableObject {
         mapping = next
     }
 
-    func target(for btn: String) -> String {
-        mapping[btn] ?? btn
-    }
+    func target(for btn: String) -> String { mapping[btn] ?? btn }
 
     func setTarget(_ target: String, for btn: String) {
         var next = mapping
-        if target == btn {
-            next.removeValue(forKey: btn)
-        } else {
-            next[btn] = target
-        }
+        if target == btn { next.removeValue(forKey: btn) }
+        else { next[btn] = target }
         mapping = next
     }
 
-    func resetAll() {
-        mapping = [:]
-    }
+    func resetAll() { mapping = [:] }
 
     var activeSummary: String {
         let pairs = Self.buttons.compactMap { b -> String? in
@@ -582,7 +619,233 @@ private final class MiaoPadMapState: ObservableObject {
     }
 }
 
-// MARK: - Quản lý Bản quyền Supabase & UIWindow Popup toàn màn hình (không bao giờ bị nhốt vào cột phải)
+// MARK: - Kéo thả bố cục nút cảm ứng thật (DM_MIAO_TOUCH_POS -> DmPadGeometry.h đọc trực tiếp)
+private struct MiaoTouchControlItem: Identifiable {
+    let id: String      // A, B, X, Y, L, R, ZL, ZR, STICK, DPAD
+    let title: String
+    let baseX: CGFloat  // 0..1 tỷ lệ màn hình mặc định
+    let baseY: CGFloat
+    let size: CGFloat
+}
+
+private final class MiaoTouchPosState: ObservableObject {
+    static let shared = MiaoTouchPosState()
+    private let udKey = "miao_touch_pos_v23"
+
+    static let items: [MiaoTouchControlItem] = [
+        .init(id: "ZL",    title: "ZL",    baseX: 0.11, baseY: 0.14, size: 46),
+        .init(id: "L",     title: "L",     baseX: 0.11, baseY: 0.30, size: 46),
+        .init(id: "STICK", title: "Stick", baseX: 0.13, baseY: 0.72, size: 84),
+        .init(id: "DPAD",  title: "D-Pad", baseX: 0.28, baseY: 0.78, size: 68),
+        .init(id: "ZR",    title: "ZR",    baseX: 0.89, baseY: 0.14, size: 46),
+        .init(id: "R",     title: "R",     baseX: 0.89, baseY: 0.30, size: 46),
+        .init(id: "X",     title: "X",     baseX: 0.88, baseY: 0.62, size: 46),
+        .init(id: "Y",     title: "Y",     baseX: 0.81, baseY: 0.74, size: 46),
+        .init(id: "A",     title: "A",     baseX: 0.94, baseY: 0.74, size: 46),
+        .init(id: "B",     title: "B",     baseX: 0.88, baseY: 0.86, size: 46),
+    ]
+
+    // Lưu độ lệch (dx, dy) theo tỷ lệ màn hình (-0.45 ... +0.45)
+    @Published var offsets: [String: [Double]] = [:] {
+        didSet { persistAndExport() }
+    }
+
+    private init() {
+        if let saved = UserDefaults.standard.dictionary(forKey: udKey) as? [String: [Double]] {
+            self.offsets = saved
+        }
+        persistAndExport()
+    }
+
+    func offset(for id: String) -> CGSize {
+        guard let arr = offsets[id], arr.count == 2 else { return .zero }
+        return CGSize(width: arr[0], height: arr[1])
+    }
+
+    func setOffset(_ sz: CGSize, for id: String) {
+        let dx = max(-0.45, min(0.45, Double(sz.width)))
+        let dy = max(-0.45, min(0.45, Double(sz.height)))
+        var next = offsets
+        if abs(dx) < 0.005 && abs(dy) < 0.005 {
+            next.removeValue(forKey: id)
+        } else {
+            next[id] = [dx, dy]
+        }
+        offsets = next
+    }
+
+    func resetAll() {
+        offsets = [:]
+    }
+
+    var summaryText: String {
+        offsets.isEmpty ? "Mặc định" : "Đã chỉnh \(offsets.count) nút"
+    }
+
+    private func persistAndExport() {
+        UserDefaults.standard.set(offsets, forKey: udKey)
+        let parts = Self.items.compactMap { item -> String? in
+            guard let arr = offsets[item.id], arr.count == 2 else { return nil }
+            return String(format: "%@:%.4f,%.4f", item.id, arr[0], arr[1])
+        }
+        if parts.isEmpty {
+            unsetenv("DM_MIAO_TOUCH_POS")
+            miaoMergeIntoEnvTxt([:], removeKeys: ["DM_MIAO_TOUCH_POS"])
+        } else {
+            let val = parts.joined(separator: ";")
+            setenv("DM_MIAO_TOUCH_POS", val, 1)
+            miaoMergeIntoEnvTxt(["DM_MIAO_TOUCH_POS": val])
+        }
+    }
+}
+
+private struct MiaoTouchArrangeView: View {
+    @ObservedObject private var state = MiaoTouchPosState.shared
+    @State private var activeDrag: [String: CGSize] = [:]
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.06, green: 0.05, blue: 0.08).ignoresSafeArea()
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+
+                // Khung 16:9 mô phỏng màn hình game
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color(red: 1.0, green: 0.65, blue: 0.84).opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                    .frame(width: min(w * 0.86, h * 16.0 / 9.0), height: min(h * 0.94, w * 9.0 / 16.0))
+                    .position(x: w * 0.5, y: h * 0.5)
+
+                // Thanh công cụ trên cùng giữa
+                HStack(spacing: 12) {
+                    Text("Kéo nút tới vị trí muốn đặt")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(Color(red: 1.0, green: 0.80, blue: 0.90))
+                    Button("Đặt lại") {
+                        state.resetAll()
+                        activeDrag.removeAll()
+                    }
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.orange)
+                    Button("Lưu & Đóng") {
+                        MiaoToolWindowPresenter.shared.dismiss()
+                    }
+                    .font(.system(size: 12.5, weight: .bold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(red: 0.90, green: 0.28, blue: 0.58), in: Capsule())
+                    .foregroundColor(.white)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .position(x: w * 0.5, y: 28)
+
+                // 10 cụm nút cảm ứng kéo thả tự do
+                ForEach(MiaoTouchPosState.items) { item in
+                    let saved = state.offset(for: item.id)
+                    let live = activeDrag[item.id] ?? .zero
+                    let px = max(28, min(w - 28, (item.baseX + saved.width) * w + live.width))
+                    let py = max(56, min(h - 28, (item.baseY + saved.height) * h + live.height))
+
+                    ZStack {
+                        Circle()
+                            .fill(Color(red: 0.90, green: 0.28, blue: 0.58).opacity(0.34))
+                            .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1.5))
+                        Text(item.title)
+                            .font(.system(size: item.size > 60 ? 13 : 14, weight: .bold))
+                            .foregroundColor(.white)
+                    }
+                    .frame(width: item.size, height: item.size)
+                    .position(x: px, y: py)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { val in
+                                activeDrag[item.id] = val.translation
+                            }
+                            .onEnded { val in
+                                let newDx = saved.width + val.translation.width / max(w, 1)
+                                let newDy = saved.height + val.translation.height / max(h, 1)
+                                state.setOffset(CGSize(width: newDx, height: newDy), for: item.id)
+                                activeDrag[item.id] = .zero
+                            }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private struct MiaoPadRemapWindowView: View {
+    @ObservedObject private var pad = MiaoPadMapState.shared
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.55))
+                .ignoresSafeArea()
+                .onTapGesture { MiaoToolWindowPresenter.shared.dismiss() }
+
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Mapping tay cầm (DM_PAD_MAP)")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Button("Xong") {
+                        MiaoToolWindowPresenter.shared.dismiss()
+                    }
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(Color(red: 1.0, green: 0.65, blue: 0.85))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(Color(red: 0.14, green: 0.08, blue: 0.13))
+
+                List {
+                    Section {
+                        Toggle("Đảo nút A ↔ B (Kiểu Xbox / PS)", isOn: Binding(
+                            get: { pad.isSwapAB },
+                            set: { _ in pad.toggleSwapAB() }
+                        ))
+                    } footer: {
+                        Text("Áp dụng cho tay cầm Bluetooth/USB.")
+                    }
+
+                    Section("Gán lại từng nút") {
+                        ForEach(MiaoPadMapState.buttons, id: \.self) { btn in
+                            Picker("Nút \(btn)", selection: Binding(
+                                get: { pad.target(for: btn) },
+                                set: { pad.setTarget($0, for: btn) }
+                            )) {
+                                ForEach(MiaoPadMapState.buttons, id: \.self) { target in
+                                    Text(target == btn ? "\(target) (Mặc định)" : target).tag(target)
+                                }
+                            }
+                        }
+                    }
+
+                    Section {
+                        Button("Đặt lại mặc định", role: .destructive) {
+                            pad.resetAll()
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: 460, maxHeight: 340)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color(red: 1.0, green: 0.68, blue: 0.85).opacity(0.45), lineWidth: 1)
+            )
+            .padding(16)
+        }
+    }
+}
+
+// MARK: - Quản lý Bản quyền Supabase & UIWindow Popup toàn màn hình
 private final class MiaoSupporterManager: ObservableObject {
     static let shared = MiaoSupporterManager()
 
@@ -664,9 +927,7 @@ private final class MiaoSupporterManager: ObservableObject {
             }
             return
         }
-        guard isConfigured, let url = URL(string: "\(supabaseURL)/rest/v1/rpc/miao_verify_supporter") else {
-            return
-        }
+        guard isConfigured, let url = URL(string: "\(supabaseURL)/rest/v1/rpc/miao_verify_supporter") else { return }
 
         if !silent {
             DispatchQueue.main.async {
@@ -687,9 +948,7 @@ private final class MiaoSupporterManager: ObservableObject {
             DispatchQueue.main.async {
                 self.isChecking = false
                 if err != nil || data == nil {
-                    if !silent {
-                        self.statusText = "Cần kết nối mạng để xác minh lần đầu."
-                    }
+                    if !silent { self.statusText = "Cần kết nối mạng để xác minh lần đầu." }
                     return
                 }
                 guard let data = data,
@@ -699,7 +958,6 @@ private final class MiaoSupporterManager: ObservableObject {
                 }
                 let ok = (obj["ok"] as? Bool) ?? false
                 let msg = (obj["message"] as? String) ?? ""
-                // Luôn lưu lại email người chơi vừa nhập để tiện quản lý/đổi về sau
                 MiaoKeychain.write(clean, for: "supporter_email")
                 self.emailInput = clean
 
@@ -775,10 +1033,7 @@ private final class MiaoSupporterManager: ObservableObject {
         self.trialDeadlineMono = deadline
         let t = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             guard let self = self else { return }
-            if self.isUnlocked {
-                self.stopTrialTimer()
-                return
-            }
+            if self.isUnlocked { self.stopTrialTimer(); return }
             if let dl = self.trialDeadlineMono, ProcessInfo.processInfo.systemUptime >= dl {
                 self.triggerTrialExpired()
             }
@@ -852,7 +1107,7 @@ private struct MiaoCatIcon: View {
     }
 }
 
-// MARK: - Popup Email toàn màn hình (giữa màn hình, bàn phím ngang mượt, có Xóa Email)
+// MARK: - Popup Email toàn màn hình
 private struct MiaoGateModalView: View {
     let isExpiredMode: Bool
     let allowClose: Bool
@@ -933,11 +1188,8 @@ private struct MiaoGateModalView: View {
                             mgr.verifyEmail(mgr.emailInput)
                         }) {
                             HStack(spacing: 6) {
-                                if mgr.isChecking {
-                                    ProgressView().tint(.white).scaleEffect(0.8)
-                                }
-                                Text("Kích hoạt")
-                                    .font(.system(size: 14, weight: .bold))
+                                if mgr.isChecking { ProgressView().tint(.white).scaleEffect(0.8) }
+                                Text("Kích hoạt").font(.system(size: 14, weight: .bold))
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -963,20 +1215,16 @@ private struct MiaoGateModalView: View {
 
                     HStack {
                         if !mgr.emailInput.isEmpty {
-                            Button("Xóa Email") {
-                                mgr.clearSavedEmail()
-                            }
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.orange.opacity(0.9))
+                            Button("Xóa Email") { mgr.clearSavedEmail() }
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.orange.opacity(0.9))
                         }
                         Spacer()
                         if !isExpiredMode && !mgr.isUnlocked {
-                            Button("Bỏ qua") {
-                                mgr.skipAndStartSilentTrial()
-                            }
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.white.opacity(0.68))
-                            .disabled(mgr.isChecking)
+                            Button("Bỏ qua") { mgr.skipAndStartSilentTrial() }
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white.opacity(0.68))
+                                .disabled(mgr.isChecking)
                         }
                     }
                     .padding(.top, 2)
@@ -997,15 +1245,14 @@ private struct MiaoGateModalView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Xong") { miaoDismissKeyboard() }
-                        .fontWeight(.semibold)
+                    Button("Xong") { miaoDismissKeyboard() }.fontWeight(.semibold)
                 }
             }
         }
     }
 }
 
-// MARK: - Ảnh nền Launcher: chỉ hiển thị ở Launcher, TỰ GỠ SẠCH khi vào game (hết lọt viền game!)
+// MARK: - Ảnh nền Launcher: làm trong suốt cả UISplitViewController/UINavigationController + TỰ GỠ khi vào game!
 private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let v = UIView(frame: .zero)
@@ -1016,6 +1263,9 @@ private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         DispatchQueue.main.async {
+            Self.installIfNeeded(from: uiView)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
             Self.installIfNeeded(from: uiView)
         }
     }
@@ -1047,15 +1297,25 @@ private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
         }
     }
 
+    private static func clearContainerBackgrounds(_ view: UIView, depth: Int = 0) {
+        if depth > 7 || view.tag == 99123 { return }
+        if view is UIControl || view is UILabel || view is UIImageView || view is UIVisualEffectView {
+            return
+        }
+        let cls = NSStringFromClass(type(of: view))
+        if cls.contains("Split") || cls.contains("Layout") || cls.contains("Hosting")
+            || cls.contains("Navigation") || cls.contains("Collection") || cls.contains("Table")
+            || cls.contains("Wrapper") || cls.contains("Transition") || cls == "UIView" {
+            view.backgroundColor = .clear
+        }
+        for sub in view.subviews {
+            clearContainerBackgrounds(sub, depth: depth + 1)
+        }
+    }
+
     private static func installIfNeeded(from anchor: UIView) {
         UICollectionView.appearance().backgroundColor = .clear
         UITableView.appearance().backgroundColor = .clear
-
-        var cur: UIView? = anchor
-        while let v = cur {
-            if v.tag != 99123 { v.backgroundColor = .clear }
-            cur = v.superview
-        }
 
         guard let win = anchor.window ?? UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -1063,7 +1323,7 @@ private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
             .first(where: { $0.isKeyWindow }) else { return }
 
         let targetHost = win.rootViewController?.view ?? win
-        targetHost.backgroundColor = .clear
+        clearContainerBackgrounds(targetHost)
 
         if let existing = targetHost.viewWithTag(99123) {
             existing.frame = targetHost.bounds
@@ -1087,7 +1347,7 @@ private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
 
         let dim = UIView(frame: container.bounds)
         dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.36)
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.38)
         container.addSubview(dim)
 
         targetHost.insertSubview(container, at: 0)
@@ -1134,60 +1394,13 @@ private struct MiaoListGlassModifier: ViewModifier {
     }
 }
 
-// MARK: - Sheet Mapping tay cầm tùy thích (DM_PAD_MAP)
-private struct MiaoPadRemapSheet: View {
-    @ObservedObject private var pad = MiaoPadMapState.shared
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationView {
-            List {
-                Section {
-                    Toggle("Đảo nút A ↔ B (Kiểu Xbox / PS)", isOn: Binding(
-                        get: { pad.isSwapAB },
-                        set: { _ in pad.toggleSwapAB() }
-                    ))
-                } footer: {
-                    Text("Áp dụng cho tay cầm Bluetooth/USB (DM_PAD_MAP). Nút cảm ứng có thể chỉnh bố cục trong biểu tượng bánh răng khi vào game.")
-                }
-
-                Section("Gán lại từng nút") {
-                    ForEach(MiaoPadMapState.buttons, id: \.self) { btn in
-                        Picker("Nút \(btn)", selection: Binding(
-                            get: { pad.target(for: btn) },
-                            set: { pad.setTarget($0, for: btn) }
-                        )) {
-                            ForEach(MiaoPadMapState.buttons, id: \.self) { target in
-                                Text(target == btn ? "\(target) (Mặc định)" : target).tag(target)
-                            }
-                        }
-                    }
-                }
-
-                Section {
-                    Button("Đặt lại mặc định", role: .destructive) {
-                        pad.resetAll()
-                    }
-                }
-            }
-            .navigationTitle("Mapping tay cầm")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Xong") { dismiss() }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Section công cụ đầu danh sách: Credit + Nút Email + Preset + Mapping tay cầm + Save
+// MARK: - Section công cụ đầu danh sách: Credit + Email + Preset + Kéo thả nút + Mapping tay cầm + Save
 private struct MiaoTopToolsSection: View {
     @ObservedObject private var mgr = MiaoSupporterManager.shared
     @ObservedObject private var presetState = MiaoPresetState.shared
     @ObservedObject private var padState = MiaoPadMapState.shared
+    @ObservedObject private var touchState = MiaoTouchPosState.shared
     @State private var showResetConfirm = false
-    @State private var showPadRemap = false
     @State private var saveNotice: String = ""
 
     private var romfsExists: Bool {
@@ -1225,7 +1438,7 @@ private struct MiaoTopToolsSection: View {
 
     var body: some View {
         Section {
-            // 1. Header Credit + Nút Email gọn ngay đầu trang (không bao giờ đè chữ!)
+            // 1. Header Credit + Nút Email gọn ngay đầu trang
             HStack(spacing: 10) {
                 Button(action: { UIApplication.shared.open(kMiaoDiscordURL) }) {
                     HStack(spacing: 6) {
@@ -1271,8 +1484,29 @@ private struct MiaoTopToolsSection: View {
                     .foregroundColor(presetState.isLocked ? Color(red: 1.0, green: 0.78, blue: 0.90) : .secondary)
             }
 
-            // 3. Mapping tay cầm tùy thích (DM_PAD_MAP)
-            Button(action: { showPadRemap = true }) {
+            // 3. Kéo thả bố cục nút cảm ứng (mở bằng UIWindow độc lập, không bị đóng nhầm)
+            Button(action: {
+                MiaoToolWindowPresenter.shared.present(MiaoTouchArrangeView())
+            }) {
+                HStack {
+                    Text("Kéo thả nút cảm ứng")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.primary)
+                    Spacer()
+                    Text(touchState.summaryText)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+
+            // 4. Mapping tay cầm vật lý (mở bằng UIWindow độc lập, bấm lần 1 ăn ngay!)
+            Button(action: {
+                MiaoToolWindowPresenter.shared.present(MiaoPadRemapWindowView())
+            }) {
                 HStack {
                     Text("Mapping tay cầm")
                         .font(.system(size: 14, weight: .medium))
@@ -1289,7 +1523,7 @@ private struct MiaoTopToolsSection: View {
             }
             .buttonStyle(.plain)
 
-            // 4. Trạng thái romfs.img + Quản lý Save an toàn
+            // 5. Trạng thái romfs.img + Quản lý Save an toàn
             HStack(spacing: 8) {
                 Circle()
                     .fill(romfsExists ? Color.green : Color.red)
@@ -1313,9 +1547,6 @@ private struct MiaoTopToolsSection: View {
             }
         }
         .listRowBackground(MiaoGlassRowBackground())
-        .sheet(isPresented: $showPadRemap) {
-            MiaoPadRemapSheet()
-        }
         .alert("Đặt lại dữ liệu Save?", isPresented: $showResetConfirm) {
             Button("Hủy", role: .cancel) {}
             Button("Xóa Save", role: .destructive) { resetSaveFolder() }
@@ -1346,13 +1577,12 @@ def patch_launcher_swift(engine_dir: Path) -> None:
         raise RuntimeError("Không tìm thấy Launcher.swift trong engine!")
 
     orig = target.read_text(encoding="utf-8")
-    if "MiaoPadRemapSheet" in orig:
-        print(f"[LAUNCHER] {target} đã được vá v2.2 trước đó.")
+    if "MiaoTouchArrangeView" in orig:
+        print(f"[LAUNCHER] {target} đã được vá v2.3 trước đó.")
         return
 
     src = orig
 
-    # 1) Việt hóa nhãn cứng phổ biến & ép nền trong suốt
     src = src.replace('Text("Play")', 'Text("Chơi ngay")')
     src = src.replace('Button("Play"', 'Button("Chơi ngay"')
     src = src.replace('"Version ', '"Phiên bản ')
@@ -1362,8 +1592,6 @@ def patch_launcher_swift(engine_dir: Path) -> None:
     src = src.replace("Color(.systemBackground)", "Color.clear")
     src = src.replace("Color(.systemGroupedBackground)", "Color.clear")
 
-    # 2) Gắn kính mờ cho tất cả Section trong List/Form, nhưng CHỈ khóa Preset trên nhóm đồ họa
-    #    (KHÔNG khóa Performance HUD, Reset, Cloud saves, Game data/romfs!)
     patched_list = None
     for kind, pat in [
         ("form", r"Form\s*\{"),
@@ -1402,7 +1630,6 @@ def patch_launcher_swift(engine_dir: Path) -> None:
                 sec_body = inner[sm.start() : s_close + 1]
                 out_inner.append(inner[pos : s_close + 1])
                 out_inner.append("\n            .listRowBackground(MiaoGlassRowBackground())")
-                # Chỉ gắn khóa Preset cho Section đầu tiên chứa danh sách cài đặt đồ họa (không khóa Reset/Cloud/romfs/HUD)
                 low_sec = sec_body.lower()
                 skip_lock = any(k in low_sec for k in ("reset", "cloud", "romfs", "hud", "save", "game data", "icloud"))
                 if sec_idx == 0 and not skip_lock:
@@ -1429,7 +1656,7 @@ def patch_launcher_swift(engine_dir: Path) -> None:
                 + "\n        .modifier(MiaoListGlassModifier())"
                 + src[close_idx + 1 :]
             )
-        print(f"[LAUNCHER] Đã tiêm Glass UI v2.2 + Mapping tay cầm + Full-screen UIWindow Email vào {kind} của {target}")
+        print(f"[LAUNCHER] Đã tiêm Glass UI v2.3 + Kéo thả nút + Mapping tay cầm vào {kind} của {target}")
         break
 
     if not patched_list:
@@ -1439,7 +1666,7 @@ def patch_launcher_swift(engine_dir: Path) -> None:
     if "import UIKit" not in patched_list:
         header_add = "import UIKit\n"
 
-    final_swift = header_add + patched_list + "\n" + SWIFT_MIAO_V22
+    final_swift = header_add + patched_list + "\n" + SWIFT_MIAO_V23
 
     backup = target.with_suffix(".swift.bak")
     shutil.copy2(target, backup)
@@ -1459,7 +1686,6 @@ def patch_disable_auto_save(engine_dir: Path) -> None:
     ios_src = engine_dir / "dm/ios/Sources"
     if not ios_src.is_dir():
         return
-    patched_any = False
     for sf in ios_src.rglob("*.swift"):
         txt = sf.read_text(encoding="utf-8")
         if "autoInstallIfEmpty" not in txt or "MIAO_DISABLE_AUTOSAVE" in txt:
@@ -1478,13 +1704,10 @@ def patch_disable_auto_save(engine_dir: Path) -> None:
         if new_txt != txt:
             sf.write_text(new_txt, encoding="utf-8")
             print(f"[LAUNCHER] Đã tắt autoInstallIfEmpty() trong {sf.name}.")
-            patched_any = True
-    if not patched_any:
-        print("[LAUNCHER] Không thấy autoInstallIfEmpty() để tắt (đã an toàn).")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Đại tu Glass Launcher v2.2 + Mapping tay cầm + Full-screen Email")
+    ap = argparse.ArgumentParser(description="Đại tu Glass Launcher v2.3 + Kéo thả nút thật + Mapping tay cầm")
     ap.add_argument("--engine-dir", type=Path, required=True, help="Thư mục engine nxnative")
     args = ap.parse_args()
     engine_dir = args.engine_dir.resolve()
