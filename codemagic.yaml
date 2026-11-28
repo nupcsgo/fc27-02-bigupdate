@@ -379,7 +379,7 @@ workflows:
           ls -lh "$OUT_DIR/EaSportsFc27.ipa" "$OUT_DIR/romfs.img"
           df -h /
 
-      - name: 5. Stream-Upload to Gofile (curl, Supports SKIP_ROMFS_UPLOAD)
+      - name: 5. Stream-Upload to Gofile (Bearer Auth + Print Every Link)
         script: |
           set -euo pipefail
           source "$CM_BUILD_DIR/.venv/bin/activate"
@@ -392,7 +392,7 @@ workflows:
           echo "Using Gofile server: $SERVER"
 
           FOLDER_ID=""
-          GUEST_TOKEN=""
+          AUTH_TOKEN="${GOFILE_TOKEN:-}"
           DOWNLOAD_PAGE=""
 
           upload_one() {
@@ -405,23 +405,29 @@ workflows:
             for attempt in 1 2 3; do
               echo "Uploading $name ($size_h) [try $attempt/3]..."
               local CURL_ARGS=(-f -sS --max-time 5400 -F "file=@${fp}")
+              if [ -n "$AUTH_TOKEN" ]; then
+                CURL_ARGS+=(-H "Authorization: Bearer ${AUTH_TOKEN}")
+              fi
               if [ -n "$FOLDER_ID" ]; then
-                CURL_ARGS+=(-F "folderId=${FOLDER_ID}" -F "token=${GUEST_TOKEN}")
+                CURL_ARGS+=(-F "folderId=${FOLDER_ID}")
               fi
               if RESP=$(curl "${CURL_ARGS[@]}" "$UPLOAD_URL"); then
                 STATUS=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$RESP")
                 if [ "$STATUS" = "ok" ]; then
+                  local THIS_PAGE
+                  THIS_PAGE=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"].get("downloadPage",""))' "$RESP")
                   if [ -z "$FOLDER_ID" ]; then
-                    FOLDER_ID=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"]["parentFolder"])' "$RESP")
-                    GUEST_TOKEN=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"].get("guestToken",""))' "$RESP")
-                    DOWNLOAD_PAGE=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"]["downloadPage"])' "$RESP")
-                    echo ""
-                    echo "=========================================="
-                    echo "GOFILE DOWNLOAD PAGE: $DOWNLOAD_PAGE"
-                    echo "=========================================="
-                    echo ""
+                    FOLDER_ID=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"].get("parentFolder",""))' "$RESP")
                   fi
-                  echo "Done: $name"
+                  if [ -z "$AUTH_TOKEN" ]; then
+                    AUTH_TOKEN=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"].get("guestToken",""))' "$RESP")
+                  fi
+                  DOWNLOAD_PAGE="${THIS_PAGE:-$DOWNLOAD_PAGE}"
+                  echo ""
+                  echo "=========================================="
+                  echo "FILE: $name -> $THIS_PAGE"
+                  echo "=========================================="
+                  echo ""
                   return 0
                 fi
               fi
@@ -443,3 +449,5 @@ workflows:
 
           echo ""
           echo "ALL DONE! Download from: $DOWNLOAD_PAGE"
+    artifacts:
+      - final_out/EaSportsFc27.ipa
