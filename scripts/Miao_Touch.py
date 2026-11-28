@@ -378,14 +378,18 @@ def patch_touch_controls(engine_dir: Path) -> None:
         print(f"[TOUCH] Không tìm thấy {ios_src} — bỏ qua.")
         return
 
-    # Tìm file Touch / PadView (.m hoặc .swift)
-    candidates = sorted(
-        list(ios_src.glob("*Pad*.m"))
-        + list(ios_src.glob("*Touch*.m"))
-        + list(ios_src.glob("*Controller*.m"))
-        + list(ios_src.glob("*Pad*.swift"))
-        + list(ios_src.glob("*Touch*.swift"))
-    )
+    # Tìm file Touch / Gamepad / PadView (.m hoặc .swift) không phân biệt hoa thường (khớp DmGamepad.m của nxnative/NX2Apple)
+    candidates = []
+    seen_p = set()
+    for pat in ("*.m", "*.mm", "*.swift"):
+        for p in sorted(ios_src.rglob(pat)):
+            low = p.name.lower()
+            if any(k in low for k in ("gamepad", "pad", "touch", "controller")):
+                if p not in seen_p:
+                    seen_p.add(p)
+                    candidates.append(p)
+    # Ưu tiên DmGamepad.m lên đầu danh sách
+    candidates.sort(key=lambda p: (0 if p.name.lower() == "dmgamepad.m" else 1, p.name.lower()))
     print(f"[TOUCH] Tìm thấy {len(candidates)} file điều khiển cảm ứng: {[c.name for c in candidates]}")
 
     # Ưu tiên gắn MiaoTouchEditorOverlay vào file UIKit PadView (.m) nếu có didMoveToSuperview / initWithFrame
@@ -399,17 +403,19 @@ def patch_touch_controls(engine_dir: Path) -> None:
         if "UIView" not in src or ("initWithFrame" not in src and "didMoveToWindow" not in src):
             continue
 
-        # Tìm điểm kết thúc an toàn của hàm didMoveToWindow hoặc layoutSubviews hoặc initWithFrame
-        m = re.search(r"(-\s*\(\s*void\s*\)\s*didMoveToWindow\s*\{)", src)
-        if m:
-            patched = (
-                src[: m.end()]
-                + "\n    if (self.window) { [MiaoTouchEditorOverlay attachToView:self]; }\n"
-                + src[m.end() :]
-            )
-            patched = OBJC_TOUCH_EDITOR_HELPER + "\n" + patched
+        # Tìm điểm gắn an toàn trong UIView subclass: didMoveToWindow -> layoutSubviews -> didMoveToSuperview
+        hook_patterns = [
+            ("didMoveToWindow", r"(-\s*\(\s*void\s*\)\s*didMoveToWindow\s*\{)", "\n    if (self.window) { [MiaoTouchEditorOverlay attachToView:self]; }\n"),
+            ("didMoveToSuperview", r"(-\s*\(\s*void\s*\)\s*didMoveToSuperview\s*\{)", "\n    if (self.superview) { [MiaoTouchEditorOverlay attachToView:self]; }\n"),
+            ("layoutSubviews", r"(-\s*\(\s*void\s*\)\s*layoutSubviews\s*\{)", "\n    if (self.window) { [MiaoTouchEditorOverlay attachToView:self]; }\n"),
+        ]
+        for hname, hpat, hbody in hook_patterns:
+            m = re.search(hpat, src)
+            if not m:
+                continue
+            patched = OBJC_TOUCH_EDITOR_HELPER + "\n" + src[: m.end()] + hbody + src[m.end() :]
             f.write_text(patched, encoding="utf-8")
-            print(f"[TOUCH] Đã gắn Custom Button Editor + Nhãn tiếng Việt vào {f.name} (didMoveToWindow).")
+            print(f"[TOUCH] Đã gắn Custom Button Editor + Nhãn tiếng Việt vào {f.name} ({hname}).")
             return
 
     # Fallback: tìm ViewController chính trong main.m hoặc GameViewController.m có padView
