@@ -1252,30 +1252,8 @@ private struct MiaoGateModalView: View {
     }
 }
 
-// MARK: - Ảnh nền Launcher: làm trong suốt cả UISplitViewController/UINavigationController + TỰ GỠ khi vào game!
-private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView(frame: .zero)
-        v.isUserInteractionEnabled = false
-        v.backgroundColor = .clear
-        return v
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        DispatchQueue.main.async {
-            Self.installIfNeeded(from: uiView)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            Self.installIfNeeded(from: uiView)
-        }
-    }
-
-    static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
-        DispatchQueue.main.async {
-            Self.removeBackdrop()
-        }
-    }
-
+// MARK: - Ảnh nền 1 bên cột cài đặt (kiểu v1 ổn định 100%, không bao giờ lọt vào màn hình game)
+private struct MiaoSideBgView: View {
     private static func loadBgImage() -> UIImage? {
         for name in ["miao_bg", "miao_bg.jpg", "miao_bg.png"] {
             if let img = UIImage(named: name) { return img }
@@ -1288,69 +1266,20 @@ private struct MiaoWindowBackdropInstaller: UIViewRepresentable {
         return nil
     }
 
-    static func removeBackdrop() {
-        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            for win in scene.windows {
-                win.viewWithTag(99123)?.removeFromSuperview()
-                win.rootViewController?.view.viewWithTag(99123)?.removeFromSuperview()
+    var body: some View {
+        if let img = Self.loadBgImage() {
+            GeometryReader { geo in
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .overlay(Color.black.opacity(0.36))
             }
+            .ignoresSafeArea()
+        } else {
+            Color.clear
         }
-    }
-
-    private static func clearContainerBackgrounds(_ view: UIView, depth: Int = 0) {
-        if depth > 7 || view.tag == 99123 { return }
-        if view is UIControl || view is UILabel || view is UIImageView || view is UIVisualEffectView {
-            return
-        }
-        let cls = NSStringFromClass(type(of: view))
-        if cls.contains("Split") || cls.contains("Layout") || cls.contains("Hosting")
-            || cls.contains("Navigation") || cls.contains("Collection") || cls.contains("Table")
-            || cls.contains("Wrapper") || cls.contains("Transition") || cls == "UIView" {
-            view.backgroundColor = .clear
-        }
-        for sub in view.subviews {
-            clearContainerBackgrounds(sub, depth: depth + 1)
-        }
-    }
-
-    private static func installIfNeeded(from anchor: UIView) {
-        UICollectionView.appearance().backgroundColor = .clear
-        UITableView.appearance().backgroundColor = .clear
-
-        guard let win = anchor.window ?? UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .flatMap({ $0.windows })
-            .first(where: { $0.isKeyWindow }) else { return }
-
-        let targetHost = win.rootViewController?.view ?? win
-        clearContainerBackgrounds(targetHost)
-
-        if let existing = targetHost.viewWithTag(99123) {
-            existing.frame = targetHost.bounds
-            targetHost.sendSubviewToBack(existing)
-            return
-        }
-
-        guard let img = loadBgImage() else { return }
-        let container = UIView(frame: targetHost.bounds)
-        container.tag = 99123
-        container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        container.isUserInteractionEnabled = false
-        container.clipsToBounds = true
-
-        let iv = UIImageView(frame: container.bounds)
-        iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        iv.image = img
-        iv.contentMode = .scaleAspectFill
-        iv.clipsToBounds = true
-        container.addSubview(iv)
-
-        let dim = UIView(frame: container.bounds)
-        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.38)
-        container.addSubview(dim)
-
-        targetHost.insertSubview(container, at: 0)
     }
 }
 
@@ -1368,27 +1297,19 @@ private struct MiaoListGlassModifier: ViewModifier {
         if #available(iOS 16.0, *) {
             content
                 .scrollContentBackground(.hidden)
-                .background(Color.clear)
-                .background(MiaoWindowBackdropInstaller().frame(width: 0, height: 0))
+                .background(MiaoSideBgView())
                 .onAppear {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         MiaoSupporterManager.shared.presentInitialModalIfNeeded()
                     }
-                }
-                .onDisappear {
-                    MiaoWindowBackdropInstaller.removeBackdrop()
                 }
         } else {
             content
-                .background(Color.clear)
-                .background(MiaoWindowBackdropInstaller().frame(width: 0, height: 0))
+                .background(MiaoSideBgView())
                 .onAppear {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                         MiaoSupporterManager.shared.presentInitialModalIfNeeded()
                     }
-                }
-                .onDisappear {
-                    MiaoWindowBackdropInstaller.removeBackdrop()
                 }
         }
     }
@@ -1421,7 +1342,7 @@ private struct MiaoTopToolsSection: View {
 
     private func installBundledSquad() {
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
-              let bundled = Bundle.main.url(forResource: "miao_squad", withExtension: nil) else {
+              let bundled = Bundle.main.url(forResource: "miao_default_save", withExtension: nil) ?? Bundle.main.url(forResource: "miao_squad", withExtension: nil) else {
             saveNotice = "Bản build này không đính kèm gói Squad."
             return
         }

@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """
-miao_touch.py (v2.3) — Hook tọa độ kéo thả nút cảm ứng THẬT (DM_MIAO_TOUCH_POS) vào DmPadGeometry.h
-của NX2Apple/nxnative:
-  - Đọc trực tiếp struct hình học trong dm/ios/Sources/DmPadGeometry.h (nơi duy nhất mà DmGamepad.m
-    dùng chung cho cả vẽ nút lẫn nhận cảm ứng hit-test).
-  - Áp dụng độ lệch (dx, dy) từ biến DM_MIAO_TOUCH_POS (do màn hình "Kéo thả nút cảm ứng" trong
-    Launcher ghi vào Documents/env.txt) lên đúng các trường tọa độ thật của từng nút
-    (A, B, X, Y, L, R, ZL, ZR, STICK, DPAD) kèm giới hạn trong khung màn hình.
-  - Tự kiểm tra biên dịch bằng clang -fsyntax-only; nếu có bất kỳ lỗi nào sẽ tự hoàn tác để
-    tuyệt đối không làm hỏng bản build Codemagic.
+miao_touch.py (v2.4) — Hook tọa độ kéo thả nút cảm ứng THẬT (DM_MIAO_TOUCH_POS) vào DmPadGeometry.h
+của NX2Apple/nxnative (tự động nhận diện MỌI kiểu hàm trả về struct hoặc con trỏ out-param):
+  - Quét toàn bộ struct & hàm static inline trong dm/ios/Sources/DmPadGeometry.h.
+  - Hỗ trợ cả hàm trả về struct theo giá trị (return g;) lẫn hàm void điền qua con trỏ (*g / *out).
+  - Hỗ trợ cả trường điểm (.x/.y, .cx/.cy, .origin.x/.origin.y, _x/_y) lẫn mảng nút keys[]/btns[]/items[].
+  - Tự kiểm tra biên dịch bằng clang -fsyntax-only; nếu không khớp sẽ in rõ chữ ký struct/hàm trong
+    DmPadGeometry.h ra log Bước 4 và giữ build sạch 100%.
 """
 
 import argparse
@@ -19,7 +17,7 @@ from pathlib import Path
 
 
 C_TOUCH_POS_PARSER = r'''
-// === MIAO CUSTOM TOUCH POSITIONS (v2.3 — DM_MIAO_TOUCH_POS) ===
+// === MIAO CUSTOM TOUCH POSITIONS (v2.4 — DM_MIAO_TOUCH_POS) ===
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,14 +60,109 @@ static inline float miao_clampf(float v, float lo, float hi) {
 
 def _find_matching_brace(s: str, open_idx: int) -> int:
     depth = 0
-    for i in range(open_idx, len(s)):
-        if s[i] == "{":
+    in_str = False
+    i = open_idx
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
             depth += 1
-        elif s[i] == "}":
+        elif ch == "}":
             depth -= 1
             if depth == 0:
                 return i
+        i += 1
     return -1
+
+
+def _build_shift_stmts(accessor: str, fn_body: str, w_expr: str, h_expr: str) -> list[str]:
+    """Tạo các câu lệnh dịch chuyển tọa độ dựa theo đúng tên trường xuất hiện trong thân hàm."""
+    stmts = []
+    acc_re = re.escape(accessor)
+
+    # 1) Các trường đặt tên trực tiếp (stick, dpad, a, b, x, y, l, r, zl, zr)
+    for key_id, field_candidates in [
+        ("STICK", ["stick", "lstick", "left_stick", "leftStick"]),
+        ("DPAD",  ["dpad", "d_pad", "dPad"]),
+        ("A",     ["a", "btn_a", "key_a", "btnA"]),
+        ("B",     ["b", "btn_b", "key_b", "btnB"]),
+        ("X",     ["x", "btn_x", "key_x", "btnX"]),
+        ("Y",     ["y", "btn_y", "key_y", "btnY"]),
+        ("L",     ["l", "btn_l", "key_l", "btnL"]),
+        ("R",     ["r", "btn_r", "key_r", "btnR"]),
+        ("ZL",    ["zl", "btn_zl", "key_zl", "btnZL"]),
+        ("ZR",    ["zr", "btn_zr", "key_zr", "btnZR"]),
+    ]:
+        for fld in field_candidates:
+            f_re = re.escape(fld)
+            # CGRect (.origin.x / .origin.y)
+            if re.search(rf"\b{acc_re}{f_re}\.origin\.x\b", fn_body):
+                stmts.append(
+                    f'    if (miao_lookup_touch_offset("{key_id}", &_mdx, &_mdy)) {{\n'
+                    f'        {accessor}{fld}.origin.x = miao_clampf((float){accessor}{fld}.origin.x + _mdx * {w_expr}, 8.0f, {w_expr} - 40.0f);\n'
+                    f'        {accessor}{fld}.origin.y = miao_clampf((float){accessor}{fld}.origin.y + _mdy * {h_expr}, 8.0f, {h_expr} - 40.0f);\n'
+                    f'    }}'
+                )
+                break
+            # CGPoint / struct { x, y }
+            if re.search(rf"\b{acc_re}{f_re}\.x\b", fn_body):
+                stmts.append(
+                    f'    if (miao_lookup_touch_offset("{key_id}", &_mdx, &_mdy)) {{\n'
+                    f'        {accessor}{fld}.x = miao_clampf((float){accessor}{fld}.x + _mdx * {w_expr}, 24.0f, {w_expr} - 24.0f);\n'
+                    f'        {accessor}{fld}.y = miao_clampf((float){accessor}{fld}.y + _mdy * {h_expr}, 24.0f, {h_expr} - 24.0f);\n'
+                    f'    }}'
+                )
+                break
+            # struct { cx, cy }
+            if re.search(rf"\b{acc_re}{f_re}\.cx\b", fn_body):
+                stmts.append(
+                    f'    if (miao_lookup_touch_offset("{key_id}", &_mdx, &_mdy)) {{\n'
+                    f'        {accessor}{fld}.cx = miao_clampf((float){accessor}{fld}.cx + _mdx * {w_expr}, 24.0f, {w_expr} - 24.0f);\n'
+                    f'        {accessor}{fld}.cy = miao_clampf((float){accessor}{fld}.cy + _mdy * {h_expr}, 24.0f, {h_expr} - 24.0f);\n'
+                    f'    }}'
+                )
+                break
+            # flat fields (stick_x / stick_y)
+            if re.search(rf"\b{acc_re}{f_re}_x\b", fn_body):
+                stmts.append(
+                    f'    if (miao_lookup_touch_offset("{key_id}", &_mdx, &_mdy)) {{\n'
+                    f'        {accessor}{fld}_x = miao_clampf((float){accessor}{fld}_x + _mdx * {w_expr}, 24.0f, {w_expr} - 24.0f);\n'
+                    f'        {accessor}{fld}_y = miao_clampf((float){accessor}{fld}_y + _mdy * {h_expr}, 24.0f, {h_expr} - 24.0f);\n'
+                    f'    }}'
+                )
+                break
+
+    # 2) Mảng nút keys[] / btns[] / buttons[] / items[] / controls[]
+    m_arr = re.search(rf"\b{acc_re}(keys|btns|buttons|items|controls)\[[^\]]+\]\.(origin\.x|center\.x|cx|x)\b", fn_body)
+    m_cnt = re.search(rf"\b{acc_re}(nkeys|n_keys|key_count|nbtns|n_btns|count|nitems|n_controls)\b", fn_body)
+    m_lbl = re.search(rf"\b{acc_re}(?:keys|btns|buttons|items|controls)\[[^\]]+\]\.(label|name|title)\b", fn_body)
+    if m_arr and m_cnt and m_lbl:
+        arr_name = m_arr.group(1)
+        x_path = m_arr.group(2)
+        y_path = x_path.replace("cx", "cy").replace(".x", ".y") if "." in x_path or x_path == "cx" else "y"
+        cnt_name = m_cnt.group(1)
+        lbl_name = m_lbl.group(1)
+        stmts.append(
+            f'    for (int _mi = 0; _mi < (int){accessor}{cnt_name}; _mi++) {{\n'
+            f'        const char *_ml = {accessor}{arr_name}[_mi].{lbl_name};\n'
+            f'        if (_ml && miao_lookup_touch_offset(_ml, &_mdx, &_mdy)) {{\n'
+            f'            {accessor}{arr_name}[_mi].{x_path} = miao_clampf((float){accessor}{arr_name}[_mi].{x_path} + _mdx * {w_expr}, 24.0f, {w_expr} - 24.0f);\n'
+            f'            {accessor}{arr_name}[_mi].{y_path} = miao_clampf((float){accessor}{arr_name}[_mi].{y_path} + _mdy * {h_expr}, 24.0f, {h_expr} - 24.0f);\n'
+            f'        }}\n'
+            f'    }}'
+        )
+
+    return stmts
 
 
 def patch_pad_geometry(engine_dir: Path) -> None:
@@ -84,137 +177,101 @@ def patch_pad_geometry(engine_dir: Path) -> None:
         print("[TOUCH] DmPadGeometry.h đã có hook tọa độ DM_MIAO_TOUCH_POS.")
         return
 
-    # 1) Phân tích struct hình học chính (chứa các nút stick / dpad / keys / face / a / b / x / y...)
-    # Hỗ trợ 2 kiểu struct phổ biến trong DmPadGeometry.h:
-    #   Kiểu A: mảng nút theo tên (ví dụ g->keys[i].name / g->keys[i].x / .y hoặc .cx / .cy)
-    #   Kiểu B: trường đặt tên trực tiếp (stick_x/stick_y, dpad_x/dpad_y, a_x/a_y hoặc .center.x/.y)
-    m_fn = re.search(
-        r"(static\s+(?:inline\s+)?void\s+dm_pad_(?:layout|geometry|compute|build)\w*\s*\(([^)]*)\)\s*\{)",
+    # Quét TẤT CẢ hàm static / static inline trong DmPadGeometry.h để tìm hàm tính tọa độ chính
+    fn_sigs = []
+    fn_iter = re.finditer(
+        r"(^[ \t]*static(?:\s+inline)?\s+([A-Za-z_][A-Za-z0-9_\s\*]*?)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*\{)",
         orig,
-    )
-    if not m_fn:
-        # Thử tìm hàm trả về struct DmPadGeometry / dm_pad_geom_t
-        m_fn = re.search(
-            r"(static\s+(?:inline\s+)?(?:struct\s+)?\w*pad_geom\w*\s+\w+\s*\(([^)]*)\)\s*\{)",
-            orig,
-            flags=re.IGNORECASE,
-        )
-    if not m_fn:
-        print("[TOUCH] Không khớp chữ ký hàm bố cục trong DmPadGeometry.h — giữ nguyên để đảm bảo build sạch.")
-        return
-
-    fn_params = m_fn.group(2)
-    fn_open = m_fn.end() - 1
-    fn_close = _find_matching_brace(orig, fn_open)
-    if fn_close == -1:
-        return
-    fn_body = orig[fn_open + 1 : fn_close]
-
-    # Tìm tên biến kích thước màn hình (w, h) trong tham số hàm
-    w_var = next((m.group(1) for m in re.finditer(r"\b(?:float|double|CGFloat)\s+(\w*(?:w|width)\w*)\b", fn_params, re.I)), None)
-    h_var = next((m.group(1) for m in re.finditer(r"\b(?:float|double|CGFloat)\s+(\w*(?:h|height)\w*)\b", fn_params, re.I)), None)
-    # Tìm con trỏ output struct (ví dụ *g hoặc *out)
-    out_ptr = next((m.group(1) for m in re.finditer(r"\*\s*([A-Za-z_]\w*)", fn_params)), None)
-
-    if not (w_var and h_var and out_ptr):
-        print(f"[TOUCH] Chưa nhận diện đủ tham số (w={w_var}, h={h_var}, out={out_ptr}) trong DmPadGeometry.h — bỏ qua an toàn.")
-        return
-
-    # Tạo đoạn code dịch chuyển theo đúng tên trường thực tế đang dùng trong thân hàm DmPadGeometry.h
-    shift_stmts = []
-
-    # Kiểm tra các trường điểm (stick / dpad) có dạng out->stick.x / out->stick_x / out->stick.origin.x
-    for key_id, field_candidates in [
-        ("STICK", ["stick", "lstick", "left_stick"]),
-        ("DPAD",  ["dpad", "d_pad"]),
-        ("A",     ["a", "btn_a", "key_a"]),
-        ("B",     ["b", "btn_b", "key_b"]),
-        ("X",     ["x", "btn_x", "key_x"]),
-        ("Y",     ["y", "btn_y", "key_y"]),
-        ("L",     ["l", "btn_l", "key_l"]),
-        ("R",     ["r", "btn_r", "key_r"]),
-        ("ZL",    ["zl", "btn_zl", "key_zl"]),
-        ("ZR",    ["zr", "btn_zr", "key_zr"]),
-    ]:
-        for fld in field_candidates:
-            if re.search(rf"\b{re.escape(out_ptr)}->{re.escape(fld)}\.x\b", fn_body):
-                shift_stmts.append(
-                    f'    if (miao_lookup_touch_offset("{key_id}", &_mdx, &_mdy)) {{\n'
-                    f'        {out_ptr}->{fld}.x = miao_clampf({out_ptr}->{fld}.x + _mdx * (float){w_var}, 24.0f, (float){w_var} - 24.0f);\n'
-                    f'        {out_ptr}->{fld}.y = miao_clampf({out_ptr}->{fld}.y + _mdy * (float){h_var}, 24.0f, (float){h_var} - 24.0f);\n'
-                    f'    }}'
-                )
-                break
-            elif re.search(rf"\b{re.escape(out_ptr)}->{re.escape(fld)}\.cx\b", fn_body):
-                shift_stmts.append(
-                    f'    if (miao_lookup_touch_offset("{key_id}", &_mdx, &_mdy)) {{\n'
-                    f'        {out_ptr}->{fld}.cx = miao_clampf({out_ptr}->{fld}.cx + _mdx * (float){w_var}, 24.0f, (float){w_var} - 24.0f);\n'
-                    f'        {out_ptr}->{fld}.cy = miao_clampf({out_ptr}->{fld}.cy + _mdy * (float){h_var}, 24.0f, (float){h_var} - 24.0f);\n'
-                    f'    }}'
-                )
-                break
-            elif re.search(rf"\b{re.escape(out_ptr)}->{re.escape(fld)}_x\b", fn_body):
-                shift_stmts.append(
-                    f'    if (miao_lookup_touch_offset("{key_id}", &_mdx, &_mdy)) {{\n'
-                    f'        {out_ptr}->{fld}_x = miao_clampf({out_ptr}->{fld}_x + _mdx * (float){w_var}, 24.0f, (float){w_var} - 24.0f);\n'
-                    f'        {out_ptr}->{fld}_y = miao_clampf({out_ptr}->{fld}_y + _mdy * (float){h_var}, 24.0f, (float){h_var} - 24.0f);\n'
-                    f'    }}'
-                )
-                break
-
-    # Kiểm tra mảng keys[] / btns[] có trường .label hoặc .name và .cx/.cy hoặc .x/.y
-    m_arr = re.search(rf"\b{re.escape(out_ptr)}->(keys|btns|buttons)\[[^\]]+\]\.(x|cx)\b", fn_body)
-    m_cnt = re.search(rf"\b{re.escape(out_ptr)}->(nkeys|n_keys|key_count|count|nbtns)\b", fn_body)
-    m_lbl = re.search(rf"\b{re.escape(out_ptr)}->(?:keys|btns|buttons)\[[^\]]+\]\.(label|name)\b", fn_body)
-    if m_arr and m_cnt and m_lbl:
-        arr_name = m_arr.group(1)
-        x_fld = m_arr.group(2)
-        y_fld = "y" if x_fld == "x" else "cy"
-        cnt_name = m_cnt.group(1)
-        lbl_name = m_lbl.group(1)
-        shift_stmts.append(
-            f'    for (int _mi = 0; _mi < (int){out_ptr}->{cnt_name}; _mi++) {{\n'
-            f'        const char *_ml = {out_ptr}->{arr_name}[_mi].{lbl_name};\n'
-            f'        if (_ml && miao_lookup_touch_offset(_ml, &_mdx, &_mdy)) {{\n'
-            f'            {out_ptr}->{arr_name}[_mi].{x_fld} = miao_clampf({out_ptr}->{arr_name}[_mi].{x_fld} + _mdx * (float){w_var}, 24.0f, (float){w_var} - 24.0f);\n'
-            f'            {out_ptr}->{arr_name}[_mi].{y_fld} = miao_clampf({out_ptr}->{arr_name}[_mi].{y_fld} + _mdy * (float){h_var}, 24.0f, (float){h_var} - 24.0f);\n'
-            f'        }}\n'
-            f'    }}'
-        )
-
-    if not shift_stmts:
-        print("[TOUCH] Không khớp tên trường tọa độ trong DmPadGeometry.h — giữ nguyên để đảm bảo build sạch.")
-        return
-
-    inject_code = (
-        "\n    // MIAO_TOUCH_POS_APPLY\n"
-        "    if (getenv(\"DM_MIAO_TOUCH_POS\")) {\n"
-        "        float _mdx = 0.0f, _mdy = 0.0f;\n"
-        + "\n".join(shift_stmts)
-        + "\n    }\n"
+        flags=re.MULTILINE,
     )
 
-    updated = orig[:m_fn.start()] + C_TOUCH_POS_PARSER + "\n" + orig[m_fn.start():fn_close] + inject_code + orig[fn_close:]
+    for m_fn in fn_iter:
+        ret_type = m_fn.group(2).strip()
+        fn_name = m_fn.group(3).strip()
+        fn_params = m_fn.group(4).strip()
+        fn_sigs.append(f"{ret_type} {fn_name}({fn_params[:60]})")
 
-    backup = geom_h.with_suffix(".h.bak")
-    shutil.copy2(geom_h, backup)
-    geom_h.write_text(updated, encoding="utf-8")
+        # Bỏ qua các hàm phụ trợ nhỏ (hit, parse, clamp...)
+        if any(skip in fn_name.lower() for skip in ("parse", "hit", "clamp", "hide", "locked", "dist", "contains")):
+            continue
 
-    # Kiểm tra biên dịch C/ObjC ngay lập tức bằng clang nếu có
-    cc_cmd = None
-    if shutil.which("xcrun"):
-        cc_cmd = ["xcrun", "-sdk", "iphoneos", "clang", "-x", "objective-c", "-fsyntax-only", str(geom_h)]
-    elif shutil.which("cc"):
-        cc_cmd = ["cc", "-x", "c", "-fsyntax-only", str(geom_h)]
+        fn_open = m_fn.end() - 1
+        fn_close = _find_matching_brace(orig, fn_open)
+        if fn_close == -1:
+            continue
+        fn_body = orig[fn_open + 1 : fn_close]
 
-    if cc_cmd:
-        res = subprocess.run(cc_cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            print(f"[TOUCH] Cảnh báo clang kiểm tra DmPadGeometry.h lỗi -> tự hoàn tác an toàn:\n{res.stderr[:500]}")
-            shutil.move(str(backup), str(geom_h))
-            return
-    backup.unlink(missing_ok=True)
-    print(f"[TOUCH] Đã tiêm hook tọa độ DM_MIAO_TOUCH_POS ({len(shift_stmts)} nhóm nút) vào DmPadGeometry.h — kiểm tra cú pháp OK!")
+        # Tìm biểu thức chiều rộng & chiều cao màn hình từ tham số hàm
+        w_var = next((m.group(1) for m in re.finditer(r"\b(?:float|double|CGFloat)\s+(\w*(?:w|width)\w*)\b", fn_params, re.I)), None)
+        h_var = next((m.group(1) for m in re.finditer(r"\b(?:float|double|CGFloat)\s+(\w*(?:h|height)\w*)\b", fn_params, re.I)), None)
+        if w_var and h_var:
+            w_expr, h_expr = f"(float){w_var}", f"(float){h_var}"
+        else:
+            # Hỗ trợ tham số CGSize size / CGRect bounds / rect
+            m_sz = re.search(r"\bCGSize\s+([A-Za-z_]\w*)\b", fn_params)
+            m_rc = re.search(r"\bCGRect\s+([A-Za-z_]\w*)\b", fn_params)
+            if m_sz:
+                w_expr, h_expr = f"(float){m_sz.group(1)}.width", f"(float){m_sz.group(1)}.height"
+            elif m_rc:
+                w_expr, h_expr = f"(float){m_rc.group(1)}.size.width", f"(float){m_rc.group(1)}.size.height"
+            else:
+                continue
+
+        # Xác định biến đích (con trỏ *g hoặc biến return g;)
+        inject_at = None
+        accessor = None
+        if ret_type == "void":
+            out_ptr = next((m.group(1) for m in re.finditer(r"\*\s*([A-Za-z_]\w*)", fn_params)), None)
+            if not out_ptr:
+                continue
+            accessor = f"{out_ptr}->"
+            inject_at = fn_close
+        else:
+            # Tìm câu lệnh `return <var>;` cuối cùng trong hàm
+            rets = list(re.finditer(r"^[ \t]*return\s+([A-Za-z_]\w*)\s*;", fn_body, flags=re.MULTILINE))
+            if not rets:
+                continue
+            ret_var = rets[-1].group(1)
+            accessor = f"{ret_var}."
+            inject_at = fn_open + 1 + rets[-1].start()
+
+        stmts = _build_shift_stmts(accessor, fn_body, w_expr, h_expr)
+        if not stmts:
+            continue
+
+        inject_code = (
+            "\n    // MIAO_TOUCH_POS_APPLY\n"
+            "    if (getenv(\"DM_MIAO_TOUCH_POS\")) {\n"
+            "        float _mdx = 0.0f, _mdy = 0.0f;\n"
+            + "\n".join(stmts)
+            + "\n    }\n"
+        )
+
+        updated = orig[: m_fn.start()] + C_TOUCH_POS_PARSER + "\n" + orig[m_fn.start() : inject_at] + inject_code + orig[inject_at:]
+
+        backup = geom_h.with_suffix(".h.bak")
+        shutil.copy2(geom_h, backup)
+        geom_h.write_text(updated, encoding="utf-8")
+
+        cc_cmd = None
+        if shutil.which("xcrun"):
+            cc_cmd = ["xcrun", "-sdk", "iphoneos", "clang", "-x", "objective-c", "-fsyntax-only", str(geom_h)]
+        elif shutil.which("cc"):
+            cc_cmd = ["cc", "-x", "c", "-fsyntax-only", str(geom_h)]
+
+        if cc_cmd:
+            res = subprocess.run(cc_cmd, capture_output=True, text=True)
+            if res.returncode != 0:
+                print(f"[TOUCH] clang kiểm tra {fn_name} lỗi -> hoàn tác an toàn:\n{res.stderr[:400]}")
+                shutil.move(str(backup), str(geom_h))
+                continue
+
+        backup.unlink(missing_ok=True)
+        print(f"[TOUCH] Đã tiêm hook tọa độ DM_MIAO_TOUCH_POS ({len(stmts)} nhóm nút) vào {fn_name}() trong DmPadGeometry.h — clang OK!")
+        return
+
+    # Nếu vẫn chưa khớp -> in danh sách hàm thật trong DmPadGeometry.h ra log để chẩn đoán chính xác 100%
+    print(f"[TOUCH] Chưa khớp chữ ký trong DmPadGeometry.h. Các hàm tìm thấy: {fn_sigs[:10]}")
 
 
 def main():
