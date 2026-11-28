@@ -93,94 +93,95 @@ workflows:
           BG_DIR="$CM_BUILD_DIR/bg_dl"
           mkdir -p "$GAME_DIR" "$KEYS_DIR" "$VH_DL_DIR" "$VH_DIR" "$SQUAD_DL_DIR" "$SQUAD_DIR" "$BG_DIR"
 
-          # Luôn tạo Guest Token mới cho Bước 3 (KHÔNG dùng GOFILE_TOKEN free để gọi /contents/ vì sẽ bị error-notPremium)
-          GF_GUEST_TOKEN=$(python3 - << 'PYTOK'
+          cat << 'GF_HELPER_EOF' > /tmp/gf_dl.py
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
           import requests
-          r = requests.post(
-              "https://api.gofile.io/accounts",
-              headers={
-                  "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-                  "Origin": "https://gofile.io",
-                  "Referer": "https://gofile.io/",
-              },
-              timeout=30,
-          )
-          print(r.json().get("data", {}).get("token", ""))
-          PYTOK
-          )
-          GF_WT=$(python3 - << 'PYWT'
-          import re, requests
-          wt = "4fd6sg89d7s6"
-          try:
-              txt = requests.get(
-                  "https://gofile.io/dist/js/config.js",
-                  headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"},
-                  timeout=20,
-              ).text
-              m = re.search(r'wt\s*[:=]\s*["\']([^"\']+)["\']', txt)
-              if m:
-                  wt = m.group(1)
-          except Exception:
-              pass
-          print(wt)
-          PYWT
-          )
-          echo "Gofile Guest Token ready (len=${#GF_GUEST_TOKEN}), wt=${GF_WT}"
 
-          gf_direct_download() {
-            local url="$1"
-            local out_dir="$2"
-            local cid="${url##*/}"
-            cid="${cid%%\?*}"
-            python3 - "$cid" "$GF_GUEST_TOKEN" "$GF_WT" "$out_dir" << 'PYEOF'
-          import sys, os, requests, subprocess
-          cid, token, wt, out_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-          ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-          hdrs = {
-              "User-Agent": ua,
-              "X-Website-Token": wt,
-              "Referer": "https://gofile.io/",
-              "Origin": "https://gofile.io",
-              "Accept": "*/*",
-          }
-          if token:
-              hdrs["Authorization"] = f"Bearer {token}"
-          r = requests.get(f"https://api.gofile.io/contents/{cid}?wt={wt}", headers=hdrs, timeout=30)
-          j = r.json()
-          if j.get("status") != "ok":
-              raise SystemExit(f"Gofile Guest API error for {cid}: {j}")
-          children = j.get("data", {}).get("children", {})
-          if not children:
-              raise SystemExit(f"Gofile folder {cid} is empty!")
-          for item in children.values():
-              if item.get("type") != "file":
-                  continue
-              name = item.get("name", "file.bin")
-              link = item.get("link", "")
-              if not link:
-                  continue
-              dst = os.path.join(out_dir, name)
-              print(f"Downloading {name} via curl --http1.1 (Gofile Guest)...", flush=True)
-              cmd = [
-                  "curl", "-fL", "--http1.1", "--retry", "5", "--retry-delay", "5", "--connect-timeout", "30",
-                  "-H", f"User-Agent: {ua}",
-                  "-H", "Referer: https://gofile.io/",
-                  "-H", "Origin: https://gofile.io",
-                  "-H", f"Cookie: accountToken={token}",
-                  "-o", dst, link
-              ]
-              subprocess.run(cmd, check=True)
-              if not os.path.isfile(dst) or os.path.getsize(dst) == 0:
-                  raise SystemExit(f"Downloaded file {name} is empty!")
-          PYEOF
-          }
+          STATE_FILE = "/tmp/gf_guest_state.json"
+          UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+          def get_guest_state():
+              if os.path.isfile(STATE_FILE):
+                  with open(STATE_FILE, "r", encoding="utf-8") as f:
+                      return json.load(f)
+              r = requests.post(
+                  "https://api.gofile.io/accounts",
+                  headers={"User-Agent": UA, "Origin": "https://gofile.io", "Referer": "https://gofile.io/"},
+                  timeout=30,
+              )
+              token = r.json().get("data", {}).get("token", "")
+              wt = "4fd6sg89d7s6"
+              try:
+                  txt = requests.get("https://gofile.io/dist/js/config.js", headers={"User-Agent": UA}, timeout=20).text
+                  m = re.search(r'wt\s*[:=]\s*["\']([^"\']+)["\']', txt)
+                  if m:
+                      wt = m.group(1)
+              except Exception:
+                  pass
+              state = {"token": token, "wt": wt}
+              with open(STATE_FILE, "w", encoding="utf-8") as f:
+                  json.dump(state, f)
+              print(f"Gofile Guest Token ready (len={len(token)}), wt={wt}", flush=True)
+              return state
+
+          def main():
+              url, out_dir = sys.argv[1], sys.argv[2]
+              cid = url.rstrip("/").split("/")[-1].split("?")[0]
+              state = get_guest_state()
+              token, wt = state["token"], state["wt"]
+              hdrs = {
+                  "User-Agent": UA,
+                  "X-Website-Token": wt,
+                  "Referer": "https://gofile.io/",
+                  "Origin": "https://gofile.io",
+                  "Accept": "*/*",
+              }
+              if token:
+                  hdrs["Authorization"] = f"Bearer {token}"
+              r = requests.get(f"https://api.gofile.io/contents/{cid}?wt={wt}", headers=hdrs, timeout=30)
+              j = r.json()
+              if j.get("status") != "ok":
+                  raise SystemExit(f"Gofile Guest API error for {cid}: {j}")
+              children = j.get("data", {}).get("children", {})
+              if not children:
+                  raise SystemExit(f"Gofile folder {cid} is empty!")
+              os.makedirs(out_dir, exist_ok=True)
+              for item in children.values():
+                  if item.get("type") != "file":
+                      continue
+                  name = item.get("name", "file.bin")
+                  link = item.get("link", "")
+                  if not link:
+                      continue
+                  dst = os.path.join(out_dir, name)
+                  print(f"Downloading {name} via curl --http1.1 (Gofile Guest)...", flush=True)
+                  cmd = [
+                      "curl", "-fL", "--http1.1", "--retry", "5", "--retry-delay", "5", "--connect-timeout", "30",
+                      "-H", f"User-Agent: {UA}",
+                      "-H", "Referer: https://gofile.io/",
+                      "-H", "Origin: https://gofile.io",
+                      "-H", f"Cookie: accountToken={token}",
+                      "-o", dst, link,
+                  ]
+                  subprocess.run(cmd, check=True)
+                  if not os.path.isfile(dst) or os.path.getsize(dst) == 0:
+                      raise SystemExit(f"Downloaded file {name} is empty!")
+
+          if __name__ == "__main__":
+              main()
+          GF_HELPER_EOF
 
           download_one_url() {
             local url="$1"
             local out_dir="$2"
             mkdir -p "$out_dir"
             if [[ "$url" == *"gofile.io/d/"* ]]; then
-              gf_direct_download "$url" "$out_dir" ||                 (cd "$CM_BUILD_DIR/gf_dl" && env -u GF_TOKEN GF_DOWNLOAD_DIR="$out_dir" uv run gofile-downloader.py "$url")
+              python3 /tmp/gf_dl.py "$url" "$out_dir" || \
+                (cd "$CM_BUILD_DIR/gf_dl" && env -u GF_TOKEN GF_DOWNLOAD_DIR="$out_dir" uv run gofile-downloader.py "$url")
             elif [[ "$url" == *"drive.google.com"* ]]; then
               gdown "$url" -O "$out_dir/"
             else
