@@ -93,19 +93,62 @@ workflows:
           BG_DIR="$CM_BUILD_DIR/bg_dl"
           mkdir -p "$GAME_DIR" "$KEYS_DIR" "$VH_DL_DIR" "$VH_DIR" "$SQUAD_DL_DIR" "$SQUAD_DIR" "$BG_DIR"
 
+          GF_DL_TOKEN="${GOFILE_TOKEN:-}"
+          if [ -z "$GF_DL_TOKEN" ]; then
+            GF_DL_TOKEN=$(python3 -c 'import requests; print(requests.post("https://api.gofile.io/accounts", headers={"User-Agent":"Mozilla/5.0"}, timeout=30).json().get("data",{}).get("token",""))' || true)
+          fi
+
+          gf_direct_download() {
+            local url="$1"
+            local out_dir="$2"
+            local cid="${url##*/}"
+            cid="${cid%%\?*}"
+            python3 - "$cid" "$GF_DL_TOKEN" "$out_dir" << 'PYEOF'
+          import sys, os, time, requests, subprocess
+          cid, token, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+          hdrs = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"}
+          if token:
+              hdrs["Authorization"] = f"Bearer {token}"
+          wt = "4fd6sg89d7s6"
+          r = requests.get(f"https://api.gofile.io/contents/{cid}?wt={wt}", headers=hdrs, timeout=30)
+          j = r.json()
+          if j.get("status") != "ok":
+              raise SystemExit(f"Gofile API error for {cid}: {j}")
+          children = j.get("data", {}).get("children", {})
+          if not children:
+              raise SystemExit(f"Gofile folder {cid} is empty!")
+          for item in children.values():
+              if item.get("type") != "file":
+                  continue
+              name = item.get("name", "file.bin")
+              link = item.get("link", "")
+              if not link:
+                  continue
+              dst = os.path.join(out_dir, name)
+              print(f"Downloading {name} via curl (Gofile Bearer/Cookie)...", flush=True)
+              cmd = [
+                  "curl", "-fL", "--retry", "5", "--retry-delay", "5", "--connect-timeout", "30",
+                  "-H", f"User-Agent: {hdrs['User-Agent']}",
+                  "-H", f"Cookie: accountToken={token}",
+                  "-o", dst, link
+              ]
+              subprocess.run(cmd, check=True)
+          PYEOF
+          }
+
           download_one_url() {
             local url="$1"
             local out_dir="$2"
             mkdir -p "$out_dir"
             if [[ "$url" == *"gofile.io/d/"* ]]; then
-              (cd "$CM_BUILD_DIR/gf_dl" && GF_DOWNLOAD_DIR="$out_dir" uv run gofile-downloader.py "$url")
+              gf_direct_download "$url" "$out_dir" ||                 (cd "$CM_BUILD_DIR/gf_dl" && GF_TOKEN="$GF_DL_TOKEN" GF_DOWNLOAD_DIR="$out_dir" uv run gofile-downloader.py "$url")
             elif [[ "$url" == *"drive.google.com"* ]]; then
               gdown "$url" -O "$out_dir/"
             else
               local fname
               fname=$(basename "${url%%\?*}")
               [ -n "$fname" ] || fname="downloaded_file"
-              curl -fL --retry 3 "$url" -o "$out_dir/$fname"
+              curl -fL --retry 5 --retry-delay 5 "$url" -o "$out_dir/$fname"
             fi
           }
 
@@ -174,28 +217,25 @@ workflows:
             exit 1
           fi
 
-          (echo "Downloading Base..." && download_multi "$BASE_URL" "$GAME_DIR/base_dl") &
-          P1=$!
-          (echo "Downloading Update 1.8d.310c..." && download_multi "$UPDATE_URL" "$GAME_DIR/upd_dl") &
-          P2=$!
-          (echo "Downloading prod.keys..." && download_multi "$KEYS_URL" "$KEYS_DIR") &
-          P3=$!
+          # Tải tuần tự từng gói (tránh bị Gofile rate-limit khi mở 4-5 luồng cùng lúc)
+          echo "Downloading prod.keys..."
+          download_multi "$KEYS_URL" "$KEYS_DIR"
 
-          P4=""
+          echo "Downloading Base..."
+          download_multi "$BASE_URL" "$GAME_DIR/base_dl"
+
+          echo "Downloading Update 1.8d.310c..."
+          download_multi "$UPDATE_URL" "$GAME_DIR/upd_dl"
+
           if [ -n "${VH_URL:-}" ]; then
-            (echo "Downloading Vietnamese patch (VH_URL)..." && download_multi "$VH_URL" "$VH_DL_DIR") &
-            P4=$!
+            echo "Downloading Vietnamese patch (VH_URL)..."
+            download_multi "$VH_URL" "$VH_DL_DIR"
           fi
 
-          P5=""
           if [ -n "${SQUAD_SAVE_URL:-}" ]; then
-            (echo "Downloading Squad Save (SQUAD_SAVE_URL)..." && download_multi "$SQUAD_SAVE_URL" "$SQUAD_DL_DIR") &
-            P5=$!
+            echo "Downloading Squad Save (SQUAD_SAVE_URL)..."
+            download_multi "$SQUAD_SAVE_URL" "$SQUAD_DL_DIR"
           fi
-
-          wait "$P1" "$P2" "$P3"
-          [ -n "$P4" ] && wait "$P4"
-          [ -n "$P5" ] && wait "$P5"
 
           if [ -n "${DLC_URL:-}" ]; then
             echo "Downloading optional DLC..."
