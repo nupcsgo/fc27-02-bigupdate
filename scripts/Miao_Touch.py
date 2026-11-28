@@ -17,10 +17,7 @@ from pathlib import Path
 
 
 C_TOUCH_POS_PARSER = r'''
-// === MIAO CUSTOM TOUCH POSITIONS (v2.4 — DM_MIAO_TOUCH_POS) ===
-#include <stdlib.h>
-#include <string.h>
-
+// === MIAO CUSTOM TOUCH POSITIONS (v2.5 — không #include trong #pragma clang assume_nonnull) ===
 static int miao_lookup_touch_offset(const char *key, float *out_dx, float *out_dy) {
     const char *env = getenv("DM_MIAO_TOUCH_POS");
     if (!env || !env[0] || !key) return 0;
@@ -247,7 +244,19 @@ def patch_pad_geometry(engine_dir: Path) -> None:
             + "\n    }\n"
         )
 
+        prefix_inc = ""
+        if "#include <stdlib.h>" not in orig:
+            prefix_inc += "#include <stdlib.h>\n"
+        if "#include <string.h>" not in orig:
+            prefix_inc += "#include <string.h>\n"
         updated = orig[: m_fn.start()] + C_TOUCH_POS_PARSER + "\n" + orig[m_fn.start() : inject_at] + inject_code + orig[inject_at:]
+        if prefix_inc:
+            # Chèn #include ở ngay đầu file (TRƯỚC #pragma clang assume_nonnull begin)
+            m_po = re.search(r"^[ \t]*#pragma\s+once[^\n]*\n", updated, flags=re.MULTILINE)
+            if m_po:
+                updated = updated[: m_po.end()] + prefix_inc + updated[m_po.end() :]
+            else:
+                updated = prefix_inc + updated
 
         backup = geom_h.with_suffix(".h.bak")
         shutil.copy2(geom_h, backup)
