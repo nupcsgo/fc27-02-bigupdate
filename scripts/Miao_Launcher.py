@@ -269,7 +269,8 @@ def patch_main_m_presets(engine_dir: Path) -> None:
         return
 
     hook_lines = [
-        "// MIAO_PRESET_HOOK (v2.3 — an toàn 100%, không gây đen màn 3D)",
+        "// MIAO_PRESET_HOOK (v2.5 — an toàn 100%, mặc định DM_NO_BC_ASTC=0 fix triệt để đen màn + GPU Hang trên A15/A16)",
+        "setenv(\"DM_NO_BC_ASTC\", \"0\", 0);",
         "const char *_miao_p = getenv(\"DM_MIAO_PRESET\");",
         "if (_miao_p && strcmp(_miao_p, \"1\") == 0) {",
         "    setenv(\"DM_OPMODE\", \"0\", 1);",
@@ -493,6 +494,7 @@ private final class MiaoPresetState: ObservableObject {
     }
 
     private init() {
+        setenv("DM_NO_BC_ASTC", "0", 0)
         if let saved = UserDefaults.standard.string(forKey: key), let v = Int(saved) {
             self.preset = v
         } else {
