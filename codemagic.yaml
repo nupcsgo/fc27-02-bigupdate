@@ -183,15 +183,19 @@ workflows:
               python3 /tmp/gf_dl.py "$url" "$out_dir" || \
                 (cd "$CM_BUILD_DIR/gf_dl" && env -u GF_TOKEN GF_DOWNLOAD_DIR="$out_dir" uv run gofile-downloader.py "$url")
             elif [[ "$url" == *"drive.google.com/drive/folders/"* ]]; then
-              gdown --folder --continue --retries 5 "$url" -O "$out_dir/"
+              echo "  [gdown folder] -> $out_dir"
+              gdown -q --folder --retries 5 "$url" -O "$out_dir/" 2>&1
             elif [[ "$url" == *"drive.google.com"* ]]; then
-              gdown --continue --retries 5 "$url" -O "$out_dir/"
+              echo "  [gdown file] -> $out_dir"
+              gdown -q --retries 5 "$url" -O "$out_dir/" 2>&1
             else
               local fname
               fname=$(basename "${url%%\?*}")
               [ -n "$fname" ] || fname="downloaded_file"
-              curl -fL --http1.1 --retry 5 --retry-delay 5 "$url" -o "$out_dir/$fname"
+              echo "  [curl] -> $out_dir/$fname"
+              curl -fSL --http1.1 --retry 5 --retry-delay 5 "$url" -o "$out_dir/$fname" 2>&1
             fi
+            echo "  [OK] $(ls -lh "$out_dir" | tail -n +2 | tr '\n' ' ')"
           }
 
           download_multi() {
@@ -476,7 +480,11 @@ workflows:
           OUT_DIR="$CM_BUILD_DIR/final_out"
           [ -f "$OUT_DIR/EaSportsFc27.ipa" ] || { echo "ERROR: Missing EaSportsFc27.ipa in $OUT_DIR"; exit 1; }
 
-          SERVER=$(python3 -c 'import requests; print(requests.get("https://api.gofile.io/servers", timeout=30).json()["data"]["servers"][0]["name"])')
+          SERVER=$(python3 -c 'import requests; s=(requests.get("https://api.gofile.io/servers",timeout=30).json().get("data",{}).get("servers",[])); print(s[0]["name"] if s else "")' 2>/dev/null || true)
+          if [ -z "$SERVER" ]; then
+            echo "WARNING: Gofile từ chối IP Codemagic — bỏ qua upload Gofile. Hãy tải trực tiếp EaSportsFc27.ipa trong mục Artifacts!"
+            exit 0
+          fi
           UPLOAD_URL="https://${SERVER}.gofile.io/contents/uploadfile"
           echo "Using Gofile server: $SERVER"
 
