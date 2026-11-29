@@ -186,7 +186,12 @@ workflows:
               echo "  [gdown folder] -> $out_dir"
               gdown -q --folder --retries 5 "$url" -O "$out_dir/" 2>&1
             elif [[ "$url" == *"drive.google.com"* ]]; then
-              echo "  [gdown file] -> $out_dir"
+              local gid
+              gid=$(python3 -c 'import re,sys; u=sys.argv[1]; m=re.search(r"/file/d/([^/?#]+)|[?&]id=([^&#]+)", u); print((m.group(1) or m.group(2)) if m else "")' "$url")
+              if [ -n "$gid" ]; then
+                url="https://drive.google.com/uc?id=${gid}"
+              fi
+              echo "  [gdown file] -> $out_dir (id=${gid:-raw})"
               gdown -q --retries 5 "$url" -O "$out_dir/" 2>&1
             else
               local fname
